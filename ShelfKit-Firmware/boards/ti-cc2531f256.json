@@ -1,0 +1,24 @@
+{
+  "name": "TI CC2531F256",
+  "vendor": "Texas Instruments",
+  "build": {
+    "cpu": "mcs51",
+    "mcu": "ti-cc2531f256",
+    "f_cpu": "32000000UL",
+    "extra_flags": ["--xram-loc", "0x0010"],
+    "memory": {
+      "size_iram": 256,
+      "size_xram": 7920,
+      "size_code": 32768
+    },
+    "memory_model": "small",
+    "sdcc": {
+      "target": "mcs51"
+    }
+  },
+  "upload": {
+    "maximum_size": 32768,
+    "maximum_ram_size": 8192,
+    "protocol": "cc-debugger"
+  }
+}

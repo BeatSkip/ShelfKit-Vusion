@@ -1,10 +1,10 @@
-/* EFR32FG22C224F512: 512 KB flash at 0x00000000, 32 KB RAM at 0x20000000.
+/* EFR32FG22C121F256 (V300 7.4"): 256 KB flash at 0x00000000, 32 KB RAM at 0x20000000.
  * Other FG22 parts: change the two LENGTHs (and flash_size / ram_size in gcc-project.json).
  * With the Gecko bootloader in front, ORIGIN of FLASH moves up (0x6000 is its usual size). */
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 512K
+    FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 256K
     RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 32K
 }
 

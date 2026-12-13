@@ -147,8 +147,8 @@
  * put a meter on a battery board and correct them here, SHELF_PWR_SLEEP_UA first.
  *
  * SHELF_PWR_SLEEP_UA is the whole board between polls, not just the MCU: with
- * SHELF_NFC_RAIL_HOLD the switched rail stays up, so the flash (in standby, not deep
- * power-down), the NFC chip, the panel controller and the pull-up that PA5 is held low
+ * SHELF_NFC_RAIL_HOLD the switched rail stays up, so the flash (in deep power-down since
+ * the P1a fix), the NFC chip, the panel (deep sleep from boot) and the pull-up PA5 is held low
  * against all draw through it. Firmware cannot see any of that, and at a 300 s poll
  * interval this one figure decides the result - see Documentation/power-audit.md.
  * The three large ones are used in steps of 100 uA. MCU Standby (85 uA, only while the

@@ -12,7 +12,11 @@ ShelfKit-Firmware/
     shared/              axradio, shelfhw, shelflink (radio side), shelfota, shelfid
     sdk/  lib/           the Axsem SDK sources and its prebuilt .lib archives
   texas/                 TI CC2510 (8051 + 2.4 GHz radio), SDCC
-    label/
+    label/               the SES-imagotag G1 4.4" label (skeleton)
+    hub/                 the 2.4 GHz hub on a CC2510 USB-serial adapter
+    hub-cc2531/          the 802.15.4 hub on a CC2531 USB stick (for the EFR32FG22 tags)
+    g1probe/             finds the G1 4.4" co-processor pins on a real tag
+    shared/              cc_hal, cc_rf (CC2510 radio + DMA, CC2531 802.15.4), usb_cdc, cc_gpio, g1epd, shelflink port
   silabs/                Silicon Labs EFR32FG22 (Cortex-M33 + 2.4 GHz radio), Arm GCC
     label/
   solum/                 Solum labels: ZBS243 (8051 + 2.4 GHz 802.15.4 radio), SDCC
@@ -34,6 +38,9 @@ Every target is a **self-contained project**: its own `src/`, `include/` and `sd
 | `axsem/label/` | Label | Polls the hub every couple of minutes (adaptive), receives an image (raw or compressed) straight into the panel controller, refreshes, sleeps; takes OTA firmware updates and a wireless id |
 | `axsem/hub/` | Hub | Always listening, answers every poll, relays host frames (single and batched) to the tag that just spoke, can draw on its own panel, speaks a line protocol on UART at 115200 |
 | `texas/label/` | Label (skeleton) | TI **CC2510** tags (8051 + 2.4 GHz radio), SDCC. Builds; no radio or panel driver yet, placeholder pins. Needs a 2.4 GHz hub of its own — see [its README](texas/label/README.md) |
+| `texas/hub/` | Hub (CC2510) | The 2.4 GHz hub for CC2510 tags on a CC2510 + USB-serial adapter; same host protocol as `axsem/hub`, so the server drives it unchanged. Built, not yet run on hardware — see [its README](texas/hub/README.md) |
+| `texas/hub-cc2531/` | Hub (CC2531) | The hub for the EFR32FG22 tags (V300 7.4" BWRY) on a CC2531 USB stick: the same `main.c` and host protocol, with IEEE 802.15.4 frames (channel 25, PAN 0x535A) and the stick's own USB as a CDC serial port. Built, not yet run on hardware — see [its README](texas/hub-cc2531/README.md) |
+| `texas/g1probe/` | Pin finder | Finds the SES-imagotag G1 4.4" display co-processor pins (EN/CS/CLK/MOSI/BUSY) and draws them on the panel — see [its README](texas/g1probe/README.md) and [ses-imagotag-g1-4.4.md](../Documentation/ses-imagotag-g1-4.4.md) |
 | `silabs/label/` | Label (skeleton) | Silicon Labs **EFR32FG22** tags (Cortex-M33 + 2.4 GHz radio), Arm GCC (`gcc-project.json`). Builds once `arm-none-eabi-gcc` is installed; no drivers yet, placeholder pins. Needs a 2.4 GHz hub — see [its README](silabs/label/README.md) |
 | `solum/label/` | Label (skeleton) | Solum / SoluM labels with the **ZBS243** (8051 + 2.4 GHz 802.15.4 radio, no public datasheet), SDCC. Builds; no clock, radio or panel driver yet, placeholder pins and SoC registers. Needs a 2.4 GHz hub — see [its README](solum/label/README.md) |
 | `tooling/` | Host scripts | The flasher, `build-all.py` (every target into `Release/`), the OTA sender, `set-id.py` and `flash-read.py` (see [tooling/README.md](tooling/README.md)) |

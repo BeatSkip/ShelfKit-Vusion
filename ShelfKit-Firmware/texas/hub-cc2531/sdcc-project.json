@@ -1,0 +1,31 @@
+{
+  "name": "texas-hub-cc2531",
+  "board": "ti-cc2531f256",
+  "sources": [
+    "../hub/src/main.c",
+    "../hub/src/fwinfo.c",
+    "../shared/cc_hal/cc253x_hal.c",
+    "../shared/cc_hal/cc_log.c",
+    "../shared/usb_cdc/usb_cdc.c",
+    "../shared/cc_rf/cc2531_rf.c",
+    "../shared/shelflink/shelflink.c",
+    "../../common/shelflink/sl_proto.c"
+  ],
+  "includes": [
+    "include",
+    "../shared/cc_hal/inc",
+    "../shared/usb_cdc/inc",
+    "../shared/cc_rf/inc",
+    "../shared/shelflink/inc",
+    "../shared/compat",
+    "../../common/shelflink",
+    "../../common/shelflink/inc"
+  ],
+  "defines": ["CC253X", "HUB_BOOT_DIAG"],
+  "libraries": [],
+  "build": {
+    "output_dir": "build",
+    "output_name": "firmware",
+    "hooks": {}
+  }
+}

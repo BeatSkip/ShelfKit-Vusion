@@ -71,6 +71,11 @@ static void cpu_reset(void)
      * check, even if PCON.WAKEUP still reads 1 from an earlier Sleep. */
     *(__idata volatile uint8_t *)0xFF = 0;
     *(__idata volatile uint8_t *)0xFE = 0;
+    /* The flash may be in deep power-down (extflash_power_down). The bootloader
+     * keeps the rail up and only reads the JEDEC id and the header, never 0xAB,
+     * so a sleeping flash would read 0xFF and a staged update would be skipped. */
+    spi_init();
+    extflash_release_powerdown();
     PCON |= 0x10;
     for (;;)
         ;                       /* the reset takes effect here */

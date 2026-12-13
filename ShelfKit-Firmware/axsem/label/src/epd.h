@@ -56,6 +56,7 @@ void epd_stream_write(const uint8_t __xdata *data, uint8_t len);
 
 /* Put the panel into deep sleep (minimal power). */
 void epd_sleep(void);
+void epd_boot_sleep(void);   /* deep sleep for a never-opened panel (boot) */
 
 /* Fill the whole screen with constant plane values and refresh.
  * 0x00 = ink, 0xFF = white, so epd_clear(0xFF, 0xFF) = all white.

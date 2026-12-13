@@ -13,6 +13,7 @@
 #define CMD_READ        0x03    /* read data, 3-byte address */
 #define CMD_JEDEC_ID    0x9F    /* read JEDEC ID */
 #define CMD_RELEASE_PD  0xAB    /* release from deep power-down */
+#define CMD_DEEP_PD     0xB9    /* deep power-down: ~25 uA standby -> ~1-5 uA */
 #define CMD_WREN        0x06    /* write enable */
 #define CMD_PP          0x02    /* page program, 3-byte address */
 #define CMD_SE          0x20    /* erase 4 KiB sector, 3-byte address */
@@ -34,10 +35,22 @@ void extflash_power_down(void)
 {
 #if SHELF_FLASH_POWER_ON && !SHELF_NFC_RAIL_HOLD
     pwr_off();
-#endif
+#else
     /* With SHELF_NFC_RAIL_HOLD the rail stays up: the NFC chip shares it and can
      * only drive its open-drain field-detect output while it has VCC. Left unpowered
-     * that pin floats, oscillates, and each edge wakes the tag. */
+     * that pin floats, oscillates, and each edge wakes the tag.
+     *
+     * So the flash stays powered too, and would sit in standby (~25 uA) for the
+     * tag's whole life. Put it in deep power-down instead. Every path that uses the
+     * flash already does power_up, spi_init, extflash_release_powerdown first, and
+     * cpu_reset() releases it before the bootloader looks for an OTA image.
+     * spi_init() here because a Sleep wake resets the SPI master and a transfer on
+     * a dead master waits forever for its done flag. */
+    spi_init();
+    spi_select(SPI_DEV_FLASH);
+    spi_transfer(CMD_DEEP_PD);
+    spi_deselect(SPI_DEV_FLASH);
+#endif
 }
 
 uint8_t extflash_probe(void)
@@ -55,6 +68,7 @@ void extflash_release_powerdown(void)
     spi_select(SPI_DEV_FLASH);
     spi_transfer(CMD_RELEASE_PD);
     spi_deselect(SPI_DEV_FLASH);
+    delay(50);                  /* tRES1: 3-35 us depending on the part */
 }
 
 void extflash_read_jedec_id(uint8_t id[3])

@@ -1,0 +1,28 @@
+{
+  "name": "texas-hub",
+  "board": "ti-cc2510f32",
+  "sources": [
+    "src",
+    "../shared/cc_hal/cc_hal.c",
+    "../shared/cc_hal/cc_log.c",
+    "../shared/cc_rf/cc_rf.c",
+    "../shared/shelflink/shelflink.c",
+    "../../common/shelflink/sl_proto.c"
+  ],
+  "includes": [
+    "include",
+    "../shared/cc_hal/inc",
+    "../shared/cc_rf/inc",
+    "../shared/shelflink/inc",
+    "../shared/compat",
+    "../../common/shelflink",
+    "../../common/shelflink/inc"
+  ],
+  "defines": [],
+  "libraries": [],
+  "build": {
+    "output_dir": "build",
+    "output_name": "firmware",
+    "hooks": {}
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "texas-g1probe",
+  "board": "ti-cc2510f32",
+  "sources": [
+    "src",
+    "../shared/cc_hal/cc_hal.c",
+    "../shared/cc_hal/cc_log.c",
+    "../shared/cc_gpio/cc_gpio.c",
+    "../shared/g1epd/g1epd.c",
+    "../shared/g1epd/g1font.c",
+    "../shared/cc_flash/cc_flash.c"
+  ],
+  "includes": [
+    "../shared/cc_hal/inc",
+    "../shared/cc_gpio/inc",
+    "../shared/g1epd/inc",
+    "../shared/compat",
+    "../../common/shelflink/inc",
+    "../shared/cc_flash/inc"
+  ],
+  "defines": [
+    "CC_LOG_SOFT_PIN=0x22"
+  ],
+  "libraries": [],
+  "build": {
+    "output_dir": "build",
+    "output_name": "firmware",
+    "hooks": {}
+  }
+}

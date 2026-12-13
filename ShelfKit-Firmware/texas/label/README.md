@@ -1,8 +1,31 @@
-# texas/label — tag firmware for TI CC2510 tags (skeleton)
+# texas/label — tag firmware for the SES-imagotag G1 4.4" BWR (CC2510)
 
-**Status: a buildable skeleton.** It compiles and links, and nothing more is promised: no
-radio, no panel, no flash, no sleep, no OTA yet. No tag model has been chosen, so the pins
-in [`include/board.h`](include/board.h) are placeholders marked `TODO(board)`.
+**Status: written, not yet run on a tag.** It builds; the pins in
+[`include/board.h`](include/board.h) are still the unverified first guess until
+[`../g1probe`](../g1probe/README.md) has run ([hardware notes](../../../Documentation/ses-imagotag-g1-4.4.md)).
+
+What it does:
+
+- **Power-on service screen**: node id, firmware, battery, network, radio channel and a black
+  and a red patch, drawn by the tag itself from a display list
+  ([`src/svc_layout.h`](src/svc_layout.h), rendered line by line by [`src/svc.c`](src/svc.c);
+  preview with `tools/svc_preview.py`). `SHELF_SERVICE_SCREEN 0` turns it off.
+- **Check-in cycle** as on the Axsem tags: POLL to the hub ([`../hub`](../hub/README.md)), listen
+  while the answer says data follows, sleep. The first poll after a reset carries the version.
+- **Images** stream straight into the display co-processor (4 KB RAM for a 30 KB frame).
+  The server must send a G1 frame **400 x 300, RED plane first**, uncompressed (ZCHUNK is
+  refused for now); bits as on the Axsem tags (0 = ink), the tag inverts them.
+- `SET_ID`, `SET_POLL`, `WIPE` (a reset) are handled; OTA, flash read-back and NFC are not.
+
+- **Sleep**: CC2510 power mode 2 on the 32.768 kHz sleep timer ([`src/pm.c`](src/pm.c)),
+  with TI's errata workarounds; ~0.5-1 uA by the datasheet, not measured. The radio is
+  configured again after every wake (PM2 loses its calibration registers).
+- **Identity**: node id and check-in interval in flash page 31 ([`src/idrec.c`](src/idrec.c));
+  random on the first boot, `SET_ID` / `SET_POLL` rewrite it, `WIPE` erases it.
+
+Not yet: OTA, NFC, LEDs (none known on this board), a power estimate in the poll.
+
+The log is a bit-banged 115200 8N1 TX on the debug header's DC pad (P2_2).
 
 ## The chip
 
@@ -14,7 +37,7 @@ Axsem firmware; its board file is [`boards/ti-cc2510f32.json`](../../boards/ti-c
 
 The Axsem tags talk sub-GHz (AX5043); the CC2510 talks **2.4 GHz**. The two cannot hear
 each other, so CC2510 tags need a **2.4 GHz hub** (a CC2510/CC2511 board on the server's
-serial port, speaking the same ShelfLink frames). There is no hub project for that yet.
+serial port, speaking the same ShelfLink frames): that is [`../hub`](../hub/README.md).
 
 ## Build
 
@@ -31,8 +54,9 @@ replaced). The image carries the usual `SKFW` version marker ([`src/fwinfo.c`](s
 - `shelflink.h`, `shelfmsg.h` (message layouts) and `shelfver.h` (version marker).
 
 `shelflink.h` includes `<libmftypes.h>`, which is Axsem's libmf on the other targets;
-[`include/libmftypes.h`](include/libmftypes.h) stands in for it here. The radio half of
-shelflink (`shelflink.c`) is AX5043-specific and is not built.
+[`../shared/compat/libmftypes.h`](../shared/compat/libmftypes.h) stands in for it here. The radio half comes from
+[`../shared/shelflink`](../shared/shelflink) (the CC2510 port of the Axsem one) on
+[`../shared/cc_rf`](../shared/cc_rf).
 
 ## Flashing
 
@@ -42,7 +66,6 @@ for it yet, so there is no OTA and no serial update path.
 
 ## Next steps
 
-1. Pick the tag model; fill in `board.h` from the real board.
-2. Radio driver (2.4 GHz, matching a hub), then the poll loop from `axsem/label/src/main.c`.
-3. Panel driver for the tag's display controller.
-4. Sleep (PM2 with the sleep timer), the SPI flash, the ID record, a bootloader.
+1. Run `g1probe`, copy its pins into `board.h`.
+2. Flash the label, check the service screen, a POLL on the hub, and the PM2 current.
+3. Server: a 400x300 G1 preset with the red plane first.

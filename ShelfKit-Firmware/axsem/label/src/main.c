@@ -25,6 +25,8 @@
 #include "pwr.h"
 #include "shelf_id.h"
 #include "nfc_cfg.h"
+#include "epd.h"
+#include "spi.h"
 
 static struct wtimer_desc __xdata poll_timer;
 static uint8_t __xdata poll_payload[SM_POLL_EXT2_LEN];
@@ -549,6 +551,12 @@ void main(void)
     /* The NFC chip's field-detect pin has to be selected before the interrupt on
      * PB3 can ever see a reader; the SPI bus is up by now. */
     nfc_cfg_fd();
+#endif
+#if SHELF_NFC_POLL && SHELF_NFC_RAIL_HOLD
+    /* The rail is held from here on, so the panel is powered but idle until the
+     * first image: put it in deep sleep (power audit P1b). */
+    spi_init();
+    epd_boot_sleep();
 #endif
 
     log_puts("\r\n*** ShelfKit tag, node ");

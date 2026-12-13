@@ -47,7 +47,10 @@ works as a target name too, e.g. ``--targets axsem/hub``):
 * ``axsem`` (axsem/label: the AX8052F143 label), ``axsem-hub`` (axsem/hub) and
   ``bootloader`` (axsem/bootloader): SDCC. ``all`` (the default) is these three. The old
   names ``vusion`` and ``hub`` still work.
-* ``texas`` (texas/label: the TI CC2510 label): SDCC, from its own board file.
+* ``texas`` (texas/label: the TI CC2510 label), ``texas-hub`` (texas/hub: the 2.4 GHz hub on a
+  CC2510 adapter), ``texas-hub-cc2531`` (texas/hub-cc2531: the 802.15.4 hub on a CC2531 USB
+  stick, for EFR32 tags) and ``g1probe`` (texas/g1probe: the G1 4.4" pin finder): SDCC, from their
+  own board file.
 * ``solum`` (solum/label: the Solum label with the ZBS243): SDCC, from its own board file.
 * ``silabs`` (silabs/label: the EFR32FG22 label): the Arm GNU toolchain, read from the
   project's ``gcc-project.json`` instead of ``sdcc-project.json``.
@@ -88,11 +91,13 @@ SDCC_DIRS = [Path(r"C:\Program Files\SDCC\bin"), Path(r"C:\Program Files (x86)\S
 SOURCE_SUFFIXES = {".c", ".asm", ".s", ".S"}
 # the name you pass to --targets -> folder under ShelfKit-Firmware/
 TARGETS = {"axsem": "axsem/label", "axsem-hub": "axsem/hub", "bootloader": "axsem/bootloader",
-           "texas": "texas/label", "silabs": "silabs/label", "solum": "solum/label"}
+           "texas": "texas/label", "texas-hub": "texas/hub", "texas-hub-cc2531": "texas/hub-cc2531",
+           "g1probe": "texas/g1probe", "silabs": "silabs/label", "solum": "solum/label"}
 # folder -> release file name (the label and the hub both call their build 'firmware', and the
 # names predate the platform folders, so they are fixed here rather than derived from the path)
 RELEASE = {"axsem/label": "shelfkit-axsem", "axsem/hub": "shelfkit-axsem-hub",
            "axsem/bootloader": "bootloader", "texas/label": "shelfkit-texas",
+           "texas/hub": "shelfkit-texas-hub", "texas/hub-cc2531": "shelfkit-texas-hub-cc2531", "texas/g1probe": "shelfkit-g1probe",
            "silabs/label": "shelfkit-silabs", "solum/label": "shelfkit-solum"}
 ALIASES = {"vusion": "axsem", "hub": "axsem-hub",           # the names before 2026-11-20
            **{folder: name for name, folder in TARGETS.items()}}
