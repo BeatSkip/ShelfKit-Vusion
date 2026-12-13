@@ -408,9 +408,9 @@ def main() -> int:
         check("the push decodes to the rendered image",
               planes_from(sent) == (bytes(img.bw), bytes(img.red)), len(sent))
 
-        # two transfers queued at once: the second must alternate, not wait. Run with
-        # raw planes (as a dithered photo goes out): a compressed push is ~30 frames
-        # and over before the second tag has even polled.
+        # two raw transfers (a dithered photo, 404 frames each) queued at once: a heavy
+        # transfer runs alone - interleaving it would keep both tags' receivers on for both
+        # transfers - and the second follows as soon as the first is done.
         eco_max, hubhost.ECO_MAX = hubhost.ECO_MAX, 0
         first = app.enqueue("image", 0x0100, "alt-first", path=image,
                             fit="stretch", dither="threshold")
@@ -433,9 +433,31 @@ def main() -> int:
         for item in app.panes[app.hub_key()].since(0):
             flat.extend([item] if isinstance(item, str) else [str(x) for x in item])
         hub_log = "\n".join(flat)
-        check("the second tag alternated instead of waiting", "alternating" in hub_log,
-              hub_log[-300:])
+        check("a heavy transfer ran alone", "joins" not in hub_log, hub_log[-300:])
         hubhost.ECO_MAX = eco_max
+
+        # two compressed labels: the second joins while the first waits out its BEGIN
+        mark = app.panes[app.hub_key()].seq
+        first = app.enqueue("image", 0x0100, "join-first", path=image,
+                            fit="stretch", dither="threshold")
+        second = app.enqueue("image", 0x0101, "join-second", path=image,
+                             fit="stretch", dither="threshold")
+        for _ in range(300):
+            PORTS["SMOKE1"].feed("POLL src=0100 seq=07 rssi=-30 up=13s att=1 hubrssi=-33 vdd=0300\r\n")
+            PORTS["SMOKE1"].feed("POLL src=0101 seq=08 rssi=-30 up=13s att=1 hubrssi=-33 vdd=0300\r\n")
+            if (job_state(first["queued"]) == "done"
+                    and job_state(second["queued"]) == "done"):
+                break
+            time.sleep(0.1)
+        check("both compressed labels were delivered",
+              job_state(first["queued"]) == "done" and job_state(second["queued"]) == "done",
+              [job_state(first["queued"]), job_state(second["queued"])])
+        joined_log = "\n".join(str(x[3]) for x in app.panes[app.hub_key()].log if x[0] > mark)
+        check("the second label joined the running transfer", "joins" in joined_log,
+              joined_log[-400:])
+        check("the joined tag's push is recorded", app.tag_push.get(0x0101) is not None,
+              app.tag_push.get(0x0101))
+        check("air time is booked", app.airtime()["last_hour_s"] > 0, app.airtime())
 
         # the flash read-back: request, collect from the pane log, save, serve
         result = post("/api/tags/0100/read", {})["result"]
@@ -471,6 +493,42 @@ def main() -> int:
               info.get("poll_s") == 1800 and info.get("poll_pending_s") is None, info)
         check("and it is in the database",
               next(r for r in app.store.tags() if r["hex_id"] == "0100").get("poll_s") == 1800)
+
+        # the power mode: refused for firmware that does not know it, then like the interval
+        saved_fw = app.tag_fw.pop(0x100, None)
+        bad = post("/api/tags/0100/rail", {"mode": "off"})["result"]
+        check("a power mode for a tag of unknown firmware is refused",
+              bad.get("ok") is False and "not known" in bad.get("error", ""), bad)
+        app.tag_fw[0x100] = {"version": "1.1.0", "build": 61, "avg_ua": 0, "life_days": 0,
+                             "at": time.time()}
+        bad = post("/api/tags/0100/rail", {"mode": "off"})["result"]
+        check("a power mode for 1.1.0-61 is refused", bad.get("ok") is False
+              and "1.1.0-62" in bad.get("error", ""), bad)
+        bad = post("/api/tags/0100/rail", {"mode": "sideways"})["result"]
+        check("an unknown power mode is refused", bad.get("ok") is False, bad)
+        app.tag_fw[0x100] = {"version": "1.1.0", "build": 62, "avg_ua": 0, "life_days": 0,
+                             "at": time.time()}
+        info = get("/api/state")["tag_info"][str(0x100)]
+        check("the inspector learns the tag can switch", info.get("rail_supported") is True
+              and info.get("rail_off") is None, info)
+        result = post("/api/tags/0100/rail", {"mode": "off"})["result"]
+        check("battery saver queued", result.get("ok") is True and result.get("queued"), result)
+        check("the queue delivered the power mode", wait_job(result["queued"]), result)
+        check("it went out as SM_OP_SET_RAIL off", bytes([15, 1]) in PORTS["SMOKE1"].frames,
+              [f.hex() for f in PORTS["SMOKE1"].frames[-3:]])
+        info = get("/api/state")["tag_info"][str(0x100)]
+        check("the acknowledged power mode is kept for the tag",
+              info.get("rail_off") == 1 and info.get("rail_pending") is None, info)
+        check("and it is in the database",
+              next(r for r in app.store.tags() if r["hex_id"] == "0100").get("rail_off") == 1)
+        result = post("/api/tags/0100/rail", {"mode": "hold"})["result"]
+        check("and back to NFC tap", result.get("ok") is True and wait_job(result["queued"])
+              and bytes([15, 0]) in PORTS["SMOKE1"].frames
+              and get("/api/state")["tag_info"][str(0x100)].get("rail_off") == 0, result)
+        if saved_fw is not None:
+            app.tag_fw[0x100] = saved_fw
+        else:
+            app.tag_fw.pop(0x100, None)
 
         # ── pre-arms: the tag only stays awake after a poll when the hub was told ──
         hub = PORTS["SMOKE1"]
@@ -515,6 +573,13 @@ def main() -> int:
         disp.configure(enabled=True, min_interval_s=1, timeout_s=300, title="Test hub")
         check("the config persists",
               store.settings()["hub_display"]["title"] == "Test hub", store.settings())
+        hub.feed("*** ShelfKit hub, node 0001 net 5a dump=1 batch=1 show=0 bgshow=0\r\n")
+        wait_for(lambda: app.hub_capabilities().get("show") is False, 3.0)
+        check("a hub built without its panel is left alone",
+              disp.tick() is False and not hub.panel and "show=0" in (disp.last_result or ""),
+              disp.last_result)
+        hub.feed("*** ShelfKit hub, node 0001 net 5a dump=1 batch=1 show=1\r\n")
+        wait_for(lambda: app.hub_capabilities().get("show") is True, 3.0)
         check("a connected tag makes the panel draw", disp.tick() is True)
         msgs = hub.panel
         check("BEGIN, 88 chunks of 128 B or less, END", len(msgs) == 90 and msgs[0] == b"\x01"
@@ -523,12 +588,12 @@ def main() -> int:
         check("no change, no redraw", disp.tick() is False)
         check("the hub was released afterwards", app.display_busy is False)
         before = len(hub.panel)
-        for addr in list(app.tag_seen):                  # every tag silent for > 5 minutes
-            app.tag_seen[addr] = time.time() - 400
+        for addr in list(app.tag_seen):                  # every tag silent for > 2.2 intervals
+            app.tag_seen[addr] = time.time() - 4000      # 0100 polls every 1800 s by now
         time.sleep(1.1)
         # the display's own 2 s ticker may get to this redraw before the call below does
         disp.tick()
-        check("a tag silent for 5 minutes leaves the panel",
+        check("a tag silent for 2.2 of its intervals leaves the panel",
               wait_for(lambda: disp.info()["shown"] == [] and not app.display_busy, 5.0)
               and len(hub.panel) == before + 90, disp.info())
         check("an empty, unchanged panel is left alone", disp.tick() is False)
@@ -650,6 +715,35 @@ def main() -> int:
               any(e[3] == "flash" for e in get("/api/poll?c=&e=0")["events"]))
         check("the flash output is served",
               any("Banner" in line for line in get("/api/flash")["flash"]["log"]))
+
+        # a serial flash through any port: one no pane uses, and a pane's port by name
+        started = post("/api/flash", {"method": "serial", "path": str(app_hex), "port": "SMOKE9"})
+        check("a serial flash starts on a port no pane uses", started.get("ok") is True, started)
+        done = wait_flash()
+        check("the flash on a free port finishes", done["result"] == "ok", done)
+        check("its hex lines reached that port", PORTS["SMOKE9"].hex_lines == hex_lines,
+              PORTS["SMOKE9"].hex_lines)
+        PORTS["SMOKE2"].hex_lines = []
+        post("/api/flash", {"method": "serial", "path": str(app_hex), "port": "smoke2"})
+        done = wait_flash()
+        check("a flash on a pane's port goes through that pane",
+              done["result"] == "ok" and PORTS["SMOKE2"].hex_lines == hex_lines
+              and app.panes[tag_pane].worker.is_open, done)
+
+        # moving a pane to another port; the hub's port is refused
+        moved = post(f"/api/pane/{tag_pane}/port", {"port": "SMOKE3"})
+        check("a pane moves to another port", moved.get("ok") is True
+              and app.panes[tag_pane].spec.port == "SMOKE3"
+              and app.panes[tag_pane].worker.is_open, moved)
+        try:
+            clash = post(f"/api/pane/{tag_pane}/port", {"port": app.panes["hub"].spec.port})
+        except urllib.error.HTTPError as err:   # 409: refused
+            clash = json.loads(err.read())
+        check("moving onto the hub's port is refused", clash.get("ok") is False
+              and app.panes[tag_pane].spec.port == "SMOKE3", clash)
+        back = post(f"/api/pane/{tag_pane}/port", {"port": "SMOKE2"})
+        check("and back again", back.get("ok") is True
+              and app.panes[tag_pane].spec.port == "SMOKE2", back)
 
         # the debugger: a fake axsdb prints the real tool's lines
         from shelfkit import flasher as flasher_mod

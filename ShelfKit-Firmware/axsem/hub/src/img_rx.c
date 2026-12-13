@@ -4,8 +4,11 @@
  *
  * The panel controller is the frame buffer: BEGIN powers the panel rail, resets the
  * panel and selects the black/white plane, every CHUNK is shifted out as it arrives,
- * and END refreshes. The hub ACKs each frame before this code runs, so BEGIN (panel
- * reset) and END (refresh, ~15 s) block the main loop; the host waits for them.
+ * and END starts the refresh. BEGIN (panel reset, ~0.2 s) still blocks the main loop. The
+ * refresh (~15 s, up to a minute cold) no longer does (power audit P7): img_rx_poll() watches
+ * BUSY from the main loop, so tags that poll meanwhile are answered, and the END's "OK img"
+ * is printed when the refresh is over. The host stays quiet until then: on a hub whose PB5
+ * still reaches the panel's RST pin, a byte on the serial line would reset the panel.
  *
  * END logs what the panel did: "img done busy=1 14.6s" means the IL0373 really ran a
  * refresh waveform. busy=0 means it never reacted (no supply, no reset pulse), busy=2
@@ -25,6 +28,8 @@
 extern uint8_t __xdata hub_led;        /* main.c: the green activity flashes, set by 'G' */
 #include "img_rx.h"
 
+#if HUB_DISPLAY       /* shelf_config.h: no panel on this hub build */
+
 /* The hub can be busy with another tag's poll or a retry for a few seconds, so a
  * short gap is normal mid-transfer. 10 s aborted a half-sent image when the link
  * hiccuped; 30 s still gives up on a link that has really gone away. */
@@ -36,6 +41,12 @@ static uint16_t __xdata expect;        /* next offset in the current plane */
 static uint16_t __xdata last_rx;      /* low 16 bits of wtimer0: wraps after 102 s, the timeout is 10 s */
 
 static uint8_t __xdata dbg_chunks;
+
+/* the refresh in progress: 0 = none, 1 = waiting for BUSY to start, 2 = running */
+#define REFRESH_START_S     3u
+#define REFRESH_DONE_S      60u
+static uint8_t __xdata refreshing;
+static uint16_t __xdata r_t0;           /* wtimer0 ticks when 0x12 went out */
 
 static void abort_transfer(void)
 {
@@ -122,16 +133,12 @@ static void on_chunk(void)
     expect += n;
 }
 
-static void on_end(void)
+static void refresh_done(uint8_t st)
 {
-    uint8_t st;
-    uint16_t t0, dt;
+    uint16_t dt = (uint16_t)((uint16_t)wtimer0_curtime() - r_t0);
 
-    if (active && plane == SM_PLANE_RED && expect == EPD_PLANE_BYTES) {
-        log_puts("img refresh\r\n");
-        t0 = (uint16_t)wtimer0_curtime();
-        st = epd_refresh();
-        dt = (uint16_t)((uint16_t)wtimer0_curtime() - t0);
+    refreshing = 0;
+    {
         log_puts("img done busy=");
         log_dec(st);
         log_puts(" ");
@@ -148,6 +155,40 @@ static void on_end(void)
              * driven on costs current for nothing until the next image. */
             pwr_off();
         }
+    }
+    log_puts("OK img\r\n");          /* the answer to the END line, held back until now */
+}
+
+void img_rx_poll(void)
+{
+    uint16_t dt;
+
+    if (!refreshing)
+        return;
+    dt = (uint16_t)((uint16_t)wtimer0_curtime() - r_t0);
+    if (refreshing == 1) {
+        if (epd_busy_active())
+            refreshing = 2;
+        else if (dt >= (uint16_t)(REFRESH_START_S * SHELFHW_TICKS_PER_S))
+            refresh_done(EPD_BUSY_NONE);
+    } else if (!epd_busy_active()) {
+        refresh_done(EPD_BUSY_DONE);
+    } else if (dt >= (uint16_t)(REFRESH_DONE_S * SHELFHW_TICKS_PER_S)) {
+        refresh_done(EPD_BUSY_TIMEOUT);
+    }
+}
+
+/* 1 = the refresh started and its answer is pending */
+static uint8_t on_end(void)
+{
+    uint8_t started = 0;
+
+    if (active && plane == SM_PLANE_RED && expect == EPD_PLANE_BYTES) {
+        log_puts("img refresh\r\n");
+        r_t0 = (uint16_t)wtimer0_curtime();
+        refreshing = 1;
+        epd_refresh_begin();
+        started = 1;
     } else {
         log_puts("img incomplete, plane=");
         log_dec(plane);
@@ -156,12 +197,17 @@ static void on_end(void)
         log_nl();
     }
     abort_transfer();
+    return started;
 }
 
 uint8_t img_rx_data(const uint8_t __xdata *payload, uint8_t len)
 {
+    uint8_t r = IMG_RX_OK;
+
     if (len < 1)
-        return 0;
+        return IMG_RX_BAD;
+    if (refreshing)
+        return IMG_RX_BUSY;
     msg = payload;
     msg_len = len;
 
@@ -175,13 +221,14 @@ uint8_t img_rx_data(const uint8_t __xdata *payload, uint8_t len)
         on_chunk();
         break;
     case SM_OP_IMG_END:
-        on_end();
+        if (on_end())
+            r = IMG_RX_PENDING;
         break;
     default:
-        return 0;
+        return IMG_RX_BAD;
     }
     last_rx = (uint16_t)wtimer0_curtime();
-    return 1;
+    return r;
 }
 
 uint8_t img_rx_active(void)
@@ -190,3 +237,5 @@ uint8_t img_rx_active(void)
         abort_transfer();
     return active;
 }
+
+#endif /* HUB_DISPLAY */

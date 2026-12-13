@@ -137,7 +137,7 @@
 #define SHELF_LOG_UART          1
 #endif
 #ifndef SHELF_LOG_MUTE
-#define SHELF_LOG_MUTE          0
+#define SHELF_LOG_MUTE          1       /* P4 (2026-12-13, 1.1.0-56): muted, as documented */
 #endif
 
 /* ── the power estimate's currents ────────────────────────────────────────
@@ -183,5 +183,9 @@
  * never switched on (it is parked low at boot whatever this says). Leave it 0; the image
  * path powers the panel itself around each image. See Documentation/pa2-pa5-findings.md. */
 #define SHELF_POWER_LINES   0
+
+/* P10: the tag never reads host commands over the UART (that is the hub's job), so the
+ * shared 2 KB receive ring shrinks to a token 16 bytes and the XRAM is freed. */
+#define SHELFHW_HOST_RX_RING    16u
 
 #endif /* SHELF_CONFIG_H */

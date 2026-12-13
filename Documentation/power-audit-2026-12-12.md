@@ -38,6 +38,14 @@ compression, hub `B` batching, adaptive polling.
 | P13 | Server never sends `L<hh>` (poll stretch) at night; post-image 30 s + 3×180 s cooldown even for one item; LPOSC vs LPXOSC; `LPXOSCGM` | 35–45 % of off-hours polls | confirmed | ok (`SM_CMD_MORE` would change it) |
 | P14 | Boot: FULLRX on during 250 ms LED + 1 s first-poll delay; PA5 cycled 4×; no low-VDD throttle (end-of-life boot loops) | small, but stops EOL loops | confirmed | ok |
 
+## Status (2026-12-13)
+
+Implemented in 1.1.0-56 (details: `Documentation/power-study-2026-12.md`): **P1a, P1b, P2, P4,
+P8** (server), and the buffer half of **P10**: the 2 KB ring is gone from the tag. The
+XRAMKEEP half is not done, because the tag still uses 4961 B of XRAM and PCON isn't written
+from running code. **P1c** is under test as comparison build C (1.1.0-58: rail off, pins parked
+low). The short-preamble part of **P12** is build B (1.1.0-57, transmit-only, hub unchanged).
+
 ## Suggested order
 
 1. Measure: idle board current before/after the first image, PA5-to-VDD resistance, PB2 level

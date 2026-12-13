@@ -36,7 +36,7 @@ const FILTERS = [
 const JOB_LABEL = {
   image: "Image", service: "Service label", firmware: "Firmware", id: "New ID",
   wipe: "Factory reset", read: "Flash read", interval: "Ping interval",
-  nfc: "NFC link",
+  nfc: "NFC link", rail: "Power mode",
 };
 const JOB_STATE = {
   pending: "Waiting for the tag", running: "Running", done: "Done", failed: "Failed",
@@ -184,6 +184,7 @@ const ui = {
   hubSub: $("hub-sub"),
   hubPill: $("hub-pill"),
   hubRemove: $("hub-remove"),
+  hubPort: $("hub-port"),
   hubTabs: $("hub-tabs"),
   hubTabPanel: $("hub-tab-panel"),
   hubRows: $("hub-rows"),
@@ -219,6 +220,8 @@ const ui = {
   inspectorAlert: $("inspector-alert"),
   inspectorInterval: $("inspector-interval"),
   inspectorIntervalNote: $("inspector-interval-note"),
+  inspectorRail: $("inspector-rail"),
+  inspectorRailNote: $("inspector-rail-note"),
   inspectorService: $("inspector-service"),
   inspectorNfc: $("inspector-nfc"),
   inspectorForm: $("inspector-form"),
@@ -555,6 +558,9 @@ function tagRows() {
       pollS,                                        // seconds between idle check-ins
       pollSet: detail.poll_s != null,               // false = firmware default, never set
       pollPending: detail.poll_pending_s ?? null,   // a change still waiting for the tag
+      railOff: detail.rail_off ?? null,             // power mode it acknowledged (null = never set)
+      railPending: detail.rail_pending ?? null,     // a change still waiting for the tag
+      railSupported: !!detail.rail_supported,       // its firmware takes the command
       nfcUrl: detail.nfc_url || null,               // what its NFC chip opens, as read back
       nfcPending: !!detail.nfc_pending,
       silentAfter,
@@ -1732,6 +1738,20 @@ function renderInspector() {
     : row.pollSet ? "" : "Firmware default, not set from here yet.";
   ui.inspectorIntervalNote.hidden = !intervalNote;
   setText(ui.inspectorIntervalNote, intervalNote);
+  // The power mode, the same way: queued value first, else the acknowledged one. A tag that
+  // was never set runs on its firmware default, which is NFC tap.
+  if (document.activeElement !== ui.inspectorRail) {
+    const off = row.railPending ?? row.railOff;
+    ui.inspectorRail.value = off ? "off" : "hold";
+  }
+  ui.inspectorRail.disabled = !row.railSupported && row.railPending == null;
+  const railNote = row.railPending != null
+    ? "Queued. The tag restarts into it at its next check-in."
+    : !row.railSupported ? "Needs tag firmware 1.1.0-62 or later (reported after a reset or a tap)."
+    : row.railOff == null ? "Firmware default, not set from here yet."
+    : row.railOff ? "No NFC tap wake: changes reach the tag only at its check-ins." : "";
+  ui.inspectorRailNote.hidden = !railNote;
+  setText(ui.inspectorRailNote, railNote);
 
   const alertText = row.failed
     ? `${row.reason}: ${row.failed.error || "see Logs for what happened."}`
@@ -2339,8 +2359,12 @@ async function removePane(pane) {
 
 // ── add hub: a dialog that picks the serial port ───────────────────────────
 const addUi = {
+  key: null,        // the pane the dialog is for
+  mode: "add",      // "add" a removed hub, or move a listed one to another "port"
   dialog: $("add-hub"),
   form: $("add-hub-form"),
+  title: $("add-hub-title"),
+  hint: $("add-hub-hint"),
   ports: $("add-hub-ports"),
   port: $("add-hub-port"),
   baud: $("add-hub-baud"),
@@ -2351,9 +2375,9 @@ const addUi = {
 
 /** The detected ports as a pick list; a port the other pane holds is shown but disabled. */
 function renderAddHubPorts() {
-  const hub = hubPane();
+  const key = addUi.key ?? hubPane()?.key;
   const taken = new Set((state?.panes || [])
-    .filter((pane) => pane.key !== hub?.key && !pane.removed && pane.port)
+    .filter((pane) => pane.key !== key && !pane.removed && pane.port)
     .map((pane) => pane.port.toLowerCase()));
   const ports = state?.ports || [];
   if (!ports.length) {
@@ -2380,14 +2404,32 @@ function addHub() {
     toast("ShelfKit talks to one hub for now. Remove the current one first.");
     return;
   }
+  const free = (state?.ports || []).map(([device]) => device);
+  openPortDialog(hub, "add", free.includes("/dev/serial0") ? "/dev/serial0" : free[0] || "");
+}
+
+/** The add-hub dialog, also used to move a listed hub or debug port to another port. */
+function openPortDialog(pane, mode, port) {
+  addUi.key = pane.key;
+  addUi.mode = mode;
+  const what = isHubPane(pane) ? "hub" : "debug port";
+  setText(addUi.title, mode === "add" ? "Add hub" : `Change the ${what}'s port`);
+  setText(addUi.hint, mode === "add"
+    ? "Pick the serial port the hub is connected to. It opens right away."
+    : `Now on ${pane.port || "no port"}. Pick the new one; it opens right away, and the old one is kept if it doesn't.`);
+  setText(addUi.ok, mode === "add" ? "Add hub" : "Change port");
   addUi.error.hidden = true;
   addUi.ok.disabled = false;
-  addUi.baud.value = hub.baud || 115200;
-  const free = (state?.ports || []).map(([device]) => device);
-  addUi.port.value = free.includes("/dev/serial0") ? "/dev/serial0" : free[0] || "";
+  addUi.baud.value = pane.baud || 115200;
+  addUi.port.value = port;
   renderAddHubPorts();
   addUi.dialog.showModal();
   addUi.port.focus();
+}
+
+function changePort() {
+  const pane = (state?.panes || []).find((item) => item.key === hubsView);
+  if (pane) openPortDialog(pane, "port", pane.port || "");
 }
 
 addUi.port.addEventListener("input", () => {
@@ -2396,7 +2438,8 @@ addUi.port.addEventListener("input", () => {
 addUi.cancel.addEventListener("click", () => addUi.dialog.close());
 addUi.form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const hub = hubPane();
+  const key = addUi.key;
+  const mode = addUi.mode;
   const port = addUi.port.value.trim();
   if (!port) {
     addUi.error.hidden = false;
@@ -2406,7 +2449,7 @@ addUi.form.addEventListener("submit", async (event) => {
   addUi.ok.disabled = true;
   setText(addUi.ok, "Opening…");
   try {
-    const response = await fetch(`/api/pane/${hub.key}/add`, {
+    const response = await fetch(`/api/pane/${key}/${mode === "add" ? "add" : "port"}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ port, baud: Number(addUi.baud.value) || undefined }),
@@ -2419,14 +2462,14 @@ addUi.form.addEventListener("submit", async (event) => {
       return;
     }
     addUi.dialog.close();
-    toast(`Hub added on ${port}.`);
-    pickHubsView(hub.key, "overview");
+    toast(mode === "add" ? `Hub added on ${port}.` : `Now on ${port}.`);
+    pickHubsView(key, "overview");
   } catch (err) {
     addUi.error.hidden = false;
-    setText(addUi.error, `Couldn't add the hub: ${err.message}`);
+    setText(addUi.error, `Couldn't ${mode === "add" ? "add the hub" : "change the port"}: ${err.message}`);
   } finally {
     addUi.ok.disabled = false;
-    setText(addUi.ok, "Add hub");
+    setText(addUi.ok, mode === "add" ? "Add hub" : "Change port");
   }
 });
 function paneHealth(pane) {
@@ -2633,7 +2676,8 @@ function renderHubDetail(pane, rows) {
 
   const silent = rows.filter((row) => row.status === "silent").length;
   const rowSig = JSON.stringify([pane.key, pane.port, pane.baud, pane.open, pane.status, pane.dtr,
-    pane.lines, hub ? rows.length : 0, silent, heartbeatText(pane)]);
+    pane.lines, hub ? rows.length : 0, silent, heartbeatText(pane),
+    hub ? Math.round(state?.airtime?.percent || 0) : 0, hub ? state?.airtime?.armed || 0 : 0]);
   if (signatures.hubRows !== rowSig) {
     signatures.hubRows = rowSig;
     const open = () => pickHubsView(pane.key, "console");
@@ -2652,6 +2696,13 @@ function renderHubDetail(pane, rows) {
       list.push(hubRow("Tags",
         `${plural(rows.length, "tag")} check in through this hub${silent ? `, ${silent} silent` : ""}`,
         "Show on Fleet", () => { location.hash = "#fleet"; }));
+      const air = state?.airtime;
+      if (air) {
+        list.push(hubRow("Radio air time",
+          `${air.last_hour_s.toFixed(1)} s sent in the last hour, ${air.percent}% of the ${air.budget_s} s `
+          + `the 868.0–868.6 MHz band allows (1%) · ${plural(air.armed, "tag")} flagged for data. `
+          + "Estimated from the frames sent.", null));
+      }
     }
     list.push(
       hubRow("Handshake lines", pane.gpio
@@ -3028,19 +3079,40 @@ function renderFlash() {
     setText(ui.flashStart, chosen?.build ? `Flash ${chosen.build}` : "Start flashing");
   }
 
-  const panes = state.panes || [];
-  const panesSig = panes.map((pane) => `${pane.key}|${pane.name}|${pane.port}`).join(",");
-  if (signatures.flashPanes !== panesSig) {
-    signatures.flashPanes = panesSig;
+  // every serial port: the detected ones, plus a hub's or debug port's port when the OS
+  // doesn't list it (a URL, a symlink)
+  const panes = (state.panes || []).filter((pane) => !pane.removed && pane.port);
+  const samePort = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  const paneOn = (port) => panes.find((pane) => samePort(pane.port, port));
+  const ports = (state.ports || []).map(([device, description]) => ({ device, description }));
+  for (const pane of panes) {
+    if (!ports.some((item) => samePort(item.device, pane.port))) {
+      ports.push({ device: pane.port, description: "" });
+    }
+  }
+  const portsSig = ports.map((item) => `${item.device}|${item.description}|${paneOn(item.device)?.key || ""}`).join(",");
+  if (signatures.flashPanes !== portsSig) {
+    signatures.flashPanes = portsSig;
     const keep = ui.flashPane.value;
     ui.flashPane.replaceChildren();
-    for (const pane of panes) {
-      const option = el("option", null, `${pane.name}: ${pane.port || "no port set"}`);
-      option.value = pane.key;
+    if (!ports.length) {
+      const none = el("option", null, "No serial ports detected");
+      none.value = "";
+      ui.flashPane.append(none);
+    }
+    for (const item of ports) {
+      const pane = paneOn(item.device);
+      const who = pane ? paneTitle(pane) : item.description;
+      const option = el("option", null, who ? `${item.device}  ·  ${who}` : item.device);
+      option.value = item.device;
       ui.flashPane.append(option);
     }
-    const other = panes.find((pane) => pane.key !== state.hub) || panes[0];
-    ui.flashPane.value = keep && panes.some((pane) => pane.key === keep) ? keep : other?.key || "";
+    // keep the pick; else the debug port, else the first port that isn't the hub's
+    const hubPort = panes.find((pane) => pane.key === state.hub)?.port;
+    const fallback = panes.find((pane) => pane.key !== state.hub)?.port
+      || ports.find((item) => !samePort(item.device, hubPort))?.device
+      || ports[0]?.device || "";
+    ui.flashPane.value = keep && ports.some((item) => item.device === keep) ? keep : fallback;
   }
 
   const file = ui.flashFile.value;
@@ -3049,7 +3121,8 @@ function renderFlash() {
   ui.flashPartialField.hidden = !partial;
   if (!partial) ui.flashPartial.checked = false;
 
-  const paneInfo = panes.find((pane) => pane.key === ui.flashPane.value);
+  const flashPort = ui.flashPane.value;
+  const paneInfo = paneOn(flashPort);
   let warning = "";
   let blocked = false;
   if (method === "debugger") {
@@ -3062,9 +3135,11 @@ function renderFlash() {
     } else if (file) {
       warning = "The debugger erases the whole chip first.";
     }
-  } else if (!paneInfo?.port) {
-    warning = "Set a port for this pane on the Hub screen first.";
+  } else if (!flashPort) {
+    warning = "No serial port to flash through. Plug in the adapter.";
     blocked = true;
+  } else if (!paneInfo) {
+    warning = `${flashPort} isn't used by a hub. DTR must reach the chip's BOOT pin and RTS its reset.`;
   } else {
     warning = `${paneInfo.port} is closed while flashing, then reopened. ` + (paneInfo.gpio
       ? `BOOT and reset are driven on GPIO pins (${paneInfo.gpio}).`
@@ -3163,7 +3238,7 @@ async function startFlash(event) {
         body: JSON.stringify({
           method: flashMethod,
           path: ui.flashFile.value,
-          pane: ui.flashPane.value,
+          port: ui.flashPane.value,
           allow_partial: ui.flashPartial.checked,
         }),
       });
@@ -3601,6 +3676,7 @@ ui.copyLogs.addEventListener("click", copyLogs);
 ui.hubsAll.addEventListener("click", () => pickHubsView("all"));
 ui.hubsConsole.addEventListener("click", () => pickHubsView(state?.hub || "all", "console"));
 ui.hubsAdd.addEventListener("click", addHub);
+ui.hubPort.addEventListener("click", changePort);
 ui.hubRemove.addEventListener("click", () => {
   const pane = (state?.panes || []).find((item) => item.key === hubsView);
   if (!pane) return;
@@ -3688,6 +3764,16 @@ ui.inspectorInterval.addEventListener("change", () => {
   queueCommand(inspected, "interval", { seconds },
     `Ping interval for ${inspected} queued: ${minutesText(seconds)}, from its next check-in`,
     ui.inspectorInterval);
+});
+ui.inspectorRail.addEventListener("change", () => {
+  if (!inspected) return;
+  const mode = ui.inspectorRail.value;
+  ui.inspectorRail.blur();            // let the next render show the queued value
+  queueCommand(inspected, "rail", { mode },
+    mode === "off"
+      ? `Battery saver queued for ${inspected}: the tag restarts into it at its next check-in`
+      : `NFC tap queued for ${inspected}: the tag restarts into it at its next check-in`,
+    ui.inspectorRail);
 });
 ui.inspectorNfc.addEventListener("click", () => {
   if (inspected) {

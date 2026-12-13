@@ -7,7 +7,9 @@
  * the PWR_x_ACTIVE_HIGH defines in pwr.h.
  */
 
+#include "shelf_config.h"   /* SHELF_NFC_RAIL_HOLD / SHELF_NFC_POLL pick the rail policy */
 #include "pwr.h"
+#include "rail.h"         /* the run-time rail policy (SM_OP_SET_RAIL) */
 
 /* Bit mask of the selected pins in PORTA/DIRA */
 static uint8_t pwr_mask(void)
@@ -54,15 +56,47 @@ void pwr_init(void)
     pwr_off();
 }
 
+/* P1c (power audit 2026-12-12), for builds that really cut the rail between uses: every
+ * signal into the panel, flash and NFC chip is driven LOW (or left an input without its
+ * pull-up) before the rail goes off. Left high, the chip selects, D/C and reset back-power
+ * the unpowered chips through their input clamps - C7EC on 1.1.0-50 drew milliamps that
+ * way after an image. The SPI master is switched off so SCK/MOSI are plain port pins;
+ * spi_init() and the panel's own init set everything up again after pwr_on(). */
+static void pwr_park_rail_pins(void)
+{
+    SPMODE = 0x00;
+    PORTA &= (uint8_t)~0x03;        /* PA0 panel D/C, PA1 panel CS */
+    DIRA |= 0x03;
+    PORTB &= (uint8_t)~0x26;        /* PB1 NFC CS, PB5 panel reset low; PB2 BUSY pull-up off */
+    DIRB |= 0x22;
+    DIRB &= (uint8_t)~0x04;         /* PB2 BUSY stays an input */
+    if (!NFC_ON()) {
+        PORTB &= (uint8_t)~0x08;    /* PB3 NFC field detect: nothing listens, drive it low */
+        DIRB |= 0x08;
+    }
+    PORTC &= (uint8_t)~0x0F;        /* PC0 flash CS, PC1 SCK, PC2 MOSI low; PC3 MISO pull-up off */
+    DIRC |= 0x07;
+    DIRC &= (uint8_t)~0x08;
+}
+
 void pwr_on(void)
 {
     uint8_t m = pwr_mask();
     PORTA = (uint8_t)((PORTA & (uint8_t)~m) | pwr_on_level());
+    if (!RAIL_HOLD()) {
+        /* the chip selects were parked low: deselect everything at once, before any caller
+         * gets to spi_init(), so no two chips share the bus for a moment */
+        PORTA |= 0x02;
+        PORTB |= 0x02;
+        PORTC |= 0x01;
+    }
 }
 
 void pwr_off(void)
 {
     uint8_t m = pwr_mask();
+    if (!RAIL_HOLD())
+        pwr_park_rail_pins();
     /* off level per pin = complement of its on level, within the mask */
     PORTA = (uint8_t)((PORTA & (uint8_t)~m) | ((uint8_t)~pwr_on_level() & m));
 }

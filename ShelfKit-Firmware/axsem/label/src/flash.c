@@ -8,6 +8,7 @@
 #include "flash.h"
 #include "pwr.h"
 #include "shelf_config.h"
+#include "rail.h"
 #include "spi.h"
 
 #define CMD_READ        0x03    /* read data, 3-byte address */
@@ -33,9 +34,13 @@ void extflash_power_up(void)
 
 void extflash_power_down(void)
 {
-#if SHELF_FLASH_POWER_ON && !SHELF_NFC_RAIL_HOLD
-    pwr_off();
-#else
+#if SHELF_FLASH_POWER_ON
+    if (!RAIL_HOLD()) {
+        pwr_off();              /* battery saver: the rail goes, the flash with it */
+        return;
+    }
+#endif
+    {
     /* With SHELF_NFC_RAIL_HOLD the rail stays up: the NFC chip shares it and can
      * only drive its open-drain field-detect output while it has VCC. Left unpowered
      * that pin floats, oscillates, and each edge wakes the tag.
@@ -50,7 +55,7 @@ void extflash_power_down(void)
     spi_select(SPI_DEV_FLASH);
     spi_transfer(CMD_DEEP_PD);
     spi_deselect(SPI_DEV_FLASH);
-#endif
+    }
 }
 
 uint8_t extflash_probe(void)

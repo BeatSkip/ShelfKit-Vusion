@@ -28,6 +28,7 @@
 #include "flash.h"
 #include "shelfhw.h"
 #include "shelf_config.h"
+#include "rail.h"
 #include "nfc_cfg.h"
 
 #define NFC_SCK         SPI_SCK     /* PC1 */
@@ -260,18 +261,16 @@ static uint8_t __xdata nfc_page;
  * already up; powering it up again would glitch it (pwr_init() drives it off first). */
 static void nfc_take(void)
 {
-#if !SHELF_NFC_RAIL_HOLD
-    extflash_power_up();
-#endif
+    if (!RAIL_HOLD())
+        extflash_power_up();
     nfc_bb_init();
 }
 
 static void nfc_give(void)
 {
     nfc_bb_release();
-#if !SHELF_NFC_RAIL_HOLD
-    extflash_power_down();
-#endif
+    if (!RAIL_HOLD())
+        extflash_power_down();
 }
 
 void nfc_read(void)

@@ -86,6 +86,7 @@ uint32_t shelfhw_radio_on_ticks(void);
 
 #if SHELF_NFC_POLL
 void shelfhw_nfc_arm(void);         /* (re)enable the PB3 field-detect interrupt */
+void shelfhw_nfc_disarm(void);      /* off for good (rail-off mode), any pending event dropped */
 uint8_t shelfhw_nfc_take(void);     /* 1 once, after a field was detected */
 uint8_t shelfhw_nfc_level(void);    /* current PB3 level, for the log */
 uint8_t shelfhw_nfc_extirq(void);   /* EXTIRQ as written: bits 5:4 = 11 is falling edge */

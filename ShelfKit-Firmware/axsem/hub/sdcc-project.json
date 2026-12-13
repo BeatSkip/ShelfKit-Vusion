@@ -17,7 +17,9 @@
     "../../common/shelflink",
     "../../common/shelflink/inc"
   ],
-  "defines": [],
+  "defines": [
+    "SL_PEERS=32"
+  ],
   "libraries": [
     "../lib"
   ],

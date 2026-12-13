@@ -24,6 +24,7 @@
 #include "img_rx.h"
 #include "pwr.h"
 #include "shelf_id.h"
+#include "rail.h"
 #include "nfc_cfg.h"
 #include "epd.h"
 #include "spi.h"
@@ -275,7 +276,9 @@ static void listen_cb(struct wtimer_desc __xdata *desc)
         nfc_hold = SHELF_NFC_HOLDOFF_POLLS;
         log_puts("nfc storm: pin keeps triggering, off for a while\r\n");
     }
-    if (nfc_hold)
+    if (shelf_rail_off)
+        ;                       /* battery saver: the NFC wake stays off */
+    else if (nfc_hold)
         nfc_hold--;             /* suspended: not armed, so neither the interrupt nor the wake */
     else if (shelfhw_nfc_level())
         shelfhw_nfc_arm();      /* one shot: ready for the next reader (pin idle high) */
@@ -467,6 +470,8 @@ static void poll_cb(struct wtimer_desc __xdata *desc)
             return;
         }
         radio_asleep = 0;
+#if !SHELF_LOG_MUTE
+        /* P4: debug only - eight SPI reads and ~31 characters with the receiver on */
         {
             uint8_t __xdata snap[8];
             uint8_t i;
@@ -479,6 +484,7 @@ static void poll_cb(struct wtimer_desc __xdata *desc)
             }
             log_nl();
         }
+#endif
     }
     listen_timer.time = (uint32_t)SHELF_LISTEN_WINDOW_S * SHELFHW_TICKS_PER_S;
     wtimer0_addrelative(&listen_timer);
@@ -544,19 +550,25 @@ void main(void)
     /* Read-only: the UID and the configuration area, for when this work resumes. */
     nfc_probe();
 #endif
-#if SHELF_NFC_POLL && SHELF_NFC_RAIL_HOLD
-    extflash_power_up();        /* and leave it up: the NFC chip needs VCC to drive FD */
-#endif
 #if SHELF_NFC_POLL
-    /* The NFC chip's field-detect pin has to be selected before the interrupt on
-     * PB3 can ever see a reader; the SPI bus is up by now. */
-    nfc_cfg_fd();
+    if (shelf_rail_off) {
+        /* Battery saver (SM_OP_SET_RAIL): shelf_cfg_boot() has already cut the rail and
+         * parked the pins, PB3 included. Take the NFC wake down before its edge counts. */
+        shelfhw_nfc_disarm();
+    } else {
+#if SHELF_NFC_RAIL_HOLD
+        extflash_power_up();    /* and leave it up: the NFC chip needs VCC to drive FD */
 #endif
-#if SHELF_NFC_POLL && SHELF_NFC_RAIL_HOLD
-    /* The rail is held from here on, so the panel is powered but idle until the
-     * first image: put it in deep sleep (power audit P1b). */
-    spi_init();
-    epd_boot_sleep();
+        /* The NFC chip's field-detect pin has to be selected before the interrupt on
+         * PB3 can ever see a reader; the SPI bus is up by now. */
+        nfc_cfg_fd();
+#if SHELF_NFC_RAIL_HOLD
+        /* The rail is held from here on, so the panel is powered but idle until the
+         * first image: put it in deep sleep (power audit P1b). */
+        spi_init();
+        epd_boot_sleep();
+#endif
+    }
 #endif
 
     log_puts("\r\n*** ShelfKit tag, node ");
@@ -564,6 +576,7 @@ void main(void)
     log_puts(" net ");
     log_hex8(SHELF_NET_ID);
     log_puts(" dump=1");
+    log_puts(shelf_rail_off ? " rail=off" : " rail=hold");
     log_puts(" fw=");
     log_dec(SHELF_FW_MAJOR);
     log_puts(".");

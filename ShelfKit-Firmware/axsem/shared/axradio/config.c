@@ -719,7 +719,14 @@ const uint8_t __code axradio_phy_lbt_forcetx = 0;
 const uint16_t __code axradio_phy_preamble_wor_longlen = 47; // wor_longlen + wor_len totals to 240.0ms plus 112bits
 const uint16_t __code axradio_phy_preamble_wor_len = 80;
 const uint16_t __code axradio_phy_preamble_longlen = 0;
-const uint16_t __code axradio_phy_preamble_len = 112;
+/* ShelfKit: the transmitted preamble length is a build switch for the radio-format study
+ * (Documentation/power-study-2026-12.md). A transmit-only setting: receivers keep the same
+ * pattern match, so a tag sending a shorter preamble still talks to an unchanged hub, as long
+ * as the hub's receiver acquires within it. AX-RadioLAB generated 112. */
+#ifndef SHELF_PREAMBLE_BITS
+#define SHELF_PREAMBLE_BITS 112
+#endif
+const uint16_t __code axradio_phy_preamble_len = SHELF_PREAMBLE_BITS;
 const uint8_t __code axradio_phy_preamble_byte = 0x7e;
 const uint8_t __code axradio_phy_preamble_flags = 0x38;
 const uint8_t __code axradio_phy_preamble_appendbits = 0;

@@ -18,6 +18,7 @@
 #include "epd.h"
 #include "pwr.h"
 #include "shelf_config.h"
+#include "rail.h"
 #include "shelfhw.h"
 #include "shelfmsg.h"
 #include "spi.h"
@@ -63,9 +64,8 @@ static void panel_off(void)
      * panel still powered, and never polled again (1.1.0-47, every tag that got a push). */
     spi_init();
     epd_sleep();                /* POF, then deep sleep */
-#if !SHELF_NFC_RAIL_HOLD
-    pwr_off();                  /* and cut the rail: nothing leaks into the idle panel */
-#endif
+    if (!RAIL_HOLD())
+        pwr_off();              /* battery saver: cut the rail, nothing leaks into the idle panel */
     /* With SHELF_NFC_RAIL_HOLD the rail stays up, as it is from boot until the first image:
      * the NFC chip and the flash share it. Cutting it here left the panel, flash and NFC chip
      * fed through the chip selects, D/C and reset that the MCU still drives high, and that

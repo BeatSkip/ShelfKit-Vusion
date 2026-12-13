@@ -269,6 +269,21 @@ uint8_t fw_rx_data(const uint8_t __xdata *payload, uint8_t len)
         log_dec(id);
         log_nl();
         break;
+    case SM_OP_SET_RAIL:
+        if (len < 2)
+            return 1;
+        nfc_len = shelf_cfg_set_rail(msg[1]);
+        log_puts(nfc_len == 0 ? "rail set FAILED " : "rail set ");
+        log_puts(msg[1] ? "off\r\n" : "hold\r\n");
+        if (nfc_len == 2) {
+            /* The ACK went out before this handler ran (shelflink answers a DATA frame
+             * first); give the radio a moment to finish sending it, then restart: the
+             * boot sequence differs between the two modes. */
+            for (nfc_len = 0; nfc_len < 50; nfc_len++)
+                delay(1000);
+            cpu_reset();
+        }
+        break;
     case SM_OP_NFC_WRITE:
         /* whole pages inside the CC + user area only: a stray write to the one-time
          * lock bytes would make the chip read-only for good */

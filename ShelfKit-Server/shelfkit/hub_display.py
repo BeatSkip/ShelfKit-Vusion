@@ -6,8 +6,11 @@ the panel: a header with the title and the count, then their ids (with the alias
 is room). The server gets one footer line - CPU, RAM, disk and uptime - next to the time of
 the drawing.
 
-A tag counts as connected while its last POLL is younger than `timeout_s` (default five
-minutes); it drops off the list after that. The panel is redrawn when the *set* of connected
+A tag counts as connected while its last POLL is younger than `timeout_s` (default 12
+minutes), and never less than 2.2 of its own check-in intervals; it drops off the list after
+that. A timeout equal to the interval (the old default of 300 s against 300 s idle polls)
+made tags flap off and on with every bit of jitter, and every flap is a ~15 s redraw
+(power audit P7). The panel is redrawn when the *set* of connected
 tags changes - never to update an age - and, with the statistics on, every `stats_interval_s`
 so the figures do not go stale. Never more often than once per `min_interval_s`, because a
 refresh takes ~15 s, blanks the hub's radio side for that time (it cannot answer tag polls
@@ -18,7 +21,8 @@ Configuration (`App.hubdisp.configure()`, `GET/POST /api/hub-display`, or the
 
     enabled           bool   draw at all (default False: opt in once the hub is flashed with
                              the serial image command, banner "show=1")
-    timeout_s         int    seconds of silence before a tag leaves the list (default 300)
+    timeout_s         int    seconds of silence before a tag leaves the list (default 720;
+                             at least 2.2x the tag's own interval whatever this says)
     min_interval_s    int    shortest time between two redraws (default 60)
     title             str    header text (default "ShelfKit hub")
     show_alias        bool   print the tag's alias next to its id (default True)
@@ -41,9 +45,12 @@ from datetime import datetime
 
 from . import hubhost
 
+ACTIVE_INTERVALS = 2.2      # a tag stays listed for at least this many of its own intervals
+NO_PANEL = "not drawn: the hub firmware has no panel (banner show=0, HUB_DISPLAY 0)"
+
 DEFAULTS = {
     "enabled": False,
-    "timeout_s": 300,
+    "timeout_s": 720,
     "min_interval_s": 60,
     "title": "ShelfKit hub",
     "show_alias": True,
@@ -234,8 +241,12 @@ class HubDisplay:
     def active_ids(self, now: float | None = None) -> list[int]:
         now = time.time() if now is None else now
         timeout = self.config["timeout_s"]
+        default_poll = getattr(self.app, "POLL_DEFAULT_S", 300)
         with self.app.lock:
-            return sorted(a for a, seen in self.app.tag_seen.items() if now - seen <= timeout)
+            def limit(addr: int) -> float:
+                own = (self.app.tag_meta.get(addr) or {}).get("poll_s") or default_poll
+                return max(timeout, ACTIVE_INTERVALS * own)
+            return sorted(a for a, seen in self.app.tag_seen.items() if now - seen <= limit(a))
 
     def _result(self, text: str) -> None:
         with self._lock:
@@ -258,6 +269,13 @@ class HubDisplay:
         if now - self.last_push < config["min_interval_s"]:
             return False
         app = self.app
+        if app.hub_capabilities().get("show") is False:
+            # a hub built without its panel (HUB_DISPLAY 0, banner show=0): leave it alone
+            # instead of pinging it and dropping every pre-arm once a minute
+            if self.last_result != NO_PANEL:
+                self._result(NO_PANEL)
+                app.note(app.hub_key(), f"# hub display: {NO_PANEL}")
+            return False
         with app.lock:      # claim the hub: nothing else may talk to it while it refreshes
             if (app.sending or app.dump.get("active") or app.display_busy
                     or any(job["state"] == "running" for job in app.queue)):

@@ -529,6 +529,8 @@
                 <span id="hub-sub" class="dim"></span>
               </div>
               <span id="hub-pill" class="pill"></span>
+              <button id="hub-port" type="button"
+                      title="Move it to another serial port">Change port</button>
               <button id="hub-remove" class="danger" type="button"
                       title="Close the port and forget it and its GPIO pins. Tags, aliases and the queue stay.">Remove hub</button>
             </div>
@@ -993,6 +995,15 @@
               </select>
             </label>
             <p id="inspector-interval-note" class="interval-note" hidden></p>
+            <label class="inspector-interval"
+                   title="NFC tap keeps the panel/flash/NFC supply on, so a phone held to the label wakes the tag. Battery saver switches that supply off between uses: lower standby current, but no tap wake (a phone still reads the NFC link). Stored on the tag; the tag restarts into the new mode at its next check-in.">
+              <span>Power mode</span>
+              <select id="inspector-rail">
+                <option value="hold">NFC tap (rail held)</option>
+                <option value="off">Battery saver (rail off)</option>
+              </select>
+            </label>
+            <p id="inspector-rail-note" class="interval-note" hidden></p>
             <button id="inspector-service" type="button"
                     title="Draw a label with this tag's ID, alias and notes, then send it">Send service label</button>
             <button id="inspector-nfc" type="button"
@@ -1137,7 +1148,7 @@
   <dialog id="add-hub" class="add-hub" aria-labelledby="add-hub-title">
     <form id="add-hub-form" novalidate>
       <h2 id="add-hub-title">Add hub</h2>
-      <p class="hint">Pick the serial port the hub is connected to. It opens right away.</p>
+      <p class="hint" id="add-hub-hint">Pick the serial port the hub is connected to. It opens right away.</p>
       <div id="add-hub-ports" class="add-hub-ports" role="radiogroup" aria-label="Detected serial ports"></div>
       <div class="setting-fields">
         <label>Port

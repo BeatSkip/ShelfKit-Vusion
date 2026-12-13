@@ -158,6 +158,7 @@ class Flasher:
         self._proc: subprocess.Popen | None = None
         self.active = False
         self.pane: str | None = None
+        self.port: str | None = None    # the serial port a serial flash holds
         self.on_hub_port = False        # a serial flash through the hub's own port
         self._reset()
 
@@ -188,6 +189,7 @@ class Flasher:
                 "method": self.method,
                 "file": self.file,
                 "pane": self.pane,
+                "port": self.port,
                 "steps": [{"key": key, "label": labels[key], **self.steps[key]}
                           for key in STEPS],
                 "result": self.result,
@@ -234,7 +236,9 @@ class Flasher:
 
     # ── starting ──────────────────────────────────────────────────────────
     def start(self, method: str, path: str, pane_key: str | None = None,
-              allow_partial: bool = False) -> dict:
+              allow_partial: bool = False, port: str | None = None) -> dict:
+        """Start a flash. A serial flash goes through `port` when given (any serial port:
+        a hub's or debug port's own, or one no pane uses), else through pane `pane_key`."""
         app = self.app
         if method not in ("debugger", "serial"):
             return {"ok": False, "error": "Choose the debugger or the serial bootloader."}
@@ -258,10 +262,23 @@ class Flasher:
                                  "the whole chip first. Flash a *-full-* image, or confirm "
                                  "that you want the bootloader gone."}
         pane = None
+        spec = None
         if method == "serial":
-            pane = app.panes.get(pane_key or "")
-            if pane is None or not pane.spec.port:
-                return {"ok": False, "error": "Pick a serial port that has a port set."}
+            port = str(port or "").strip().strip('"')
+            if port:
+                if len(port) > 200:
+                    return {"ok": False, "error": "Pick a serial port."}
+                # a port a pane holds goes through that pane: it is closed and reopened
+                pane = next((p for p in app.panes.values()
+                             if not p.removed and same_port(p.spec.port, port)), None)
+                if pane is None:
+                    spec = serial_link.PortSpec(name=port, port=port)
+            else:
+                pane = app.panes.get(pane_key or "")
+                if pane is None or not pane.spec.port:
+                    return {"ok": False, "error": "Pick a serial port."}
+            if pane is not None:
+                spec = pane.spec
 
         with app.lock:
             if self.active:
@@ -272,8 +289,9 @@ class Flasher:
             on_hub = False
             if method == "serial":
                 hub = app.panes.get(app.hub_key())
-                on_hub = (pane.key == hub.key
-                          or (hub is not None and same_port(pane.spec.port, hub.spec.port)))
+                on_hub = hub is not None and (
+                    (pane is not None and pane.key == hub.key)
+                    or same_port(spec.port, hub.spec.port))
             hub_busy = (app.sending or app.display_busy or app.dump.get("active")
                         or any(job["state"] == "running" for job in app.queue))
             if on_hub and hub_busy:
@@ -282,7 +300,8 @@ class Flasher:
                                  "or flash through the other port."}
             self.active = True
             self.on_hub_port = on_hub
-            self.pane = pane_key if method == "serial" else None
+            self.pane = pane.key if pane is not None else None
+            self.port = spec.port if spec is not None else None
             app.status = f"flashing {file.name}"
         self._cancel.clear()
         with self._lock:
@@ -294,7 +313,7 @@ class Flasher:
                   f"{'debugger' if method == 'debugger' else 'serial bootloader'}")
         app._event("flash", None, f"{file.name} via {method}")
         runner = self._run_debugger if method == "debugger" else self._run_serial
-        args = (exe, file) if method == "debugger" else (pane, file)
+        args = (exe, file) if method == "debugger" else (pane, spec, file)
         threading.Thread(target=self._guard, args=(runner, *args), name="flash",
                          daemon=True).start()
         return {"ok": True}
@@ -333,6 +352,7 @@ class Flasher:
         with self.app.lock:
             self.active = False
             self.pane = None
+            self.port = None
             self.app.status = {"ok": "flash finished", "cancelled": "flash cancelled"}.get(
                 result, "flash failed")
 
@@ -396,22 +416,24 @@ class Flasher:
             self._advance("run")
 
     # ── the serial bootloader ─────────────────────────────────────────────
-    def _run_serial(self, pane, file: Path) -> tuple[str, str | None]:
+    def _run_serial(self, pane, spec, file: Path) -> tuple[str, str | None]:
+        """Flash through `spec.port`. `pane` is the pane that owns the port, or None for a
+        port no pane uses; a pane's port is closed for the transfer and reopened after."""
         app = self.app
-        was_open = pane.worker.is_open
+        was_open = pane is not None and pane.worker.is_open
         if was_open:
             pane.worker.close()
-            self._say(f"Closed {pane.spec.port} for the transfer")
+            self._say(f"Closed {spec.port} for the transfer")
         ser = None
         try:
-            spec = replace(pane.spec, baud=BOOTLOADER_BAUD)
+            spec = replace(spec, baud=BOOTLOADER_BAUD)
             ser = serial_link._make_serial(spec)
             serial_link._set_line(ser, "dtr", False)
             serial_link._set_line(ser, "rts", False)
             try:
                 ser.open()
             except Exception as exc:  # noqa: BLE001 - pyserial raises several types
-                return "failed", f"Couldn't open {pane.spec.port}: {exc}"
+                return "failed", f"Couldn't open {spec.port}: {exc}"
             return self._bootloader_flash(ser, file)
         finally:
             if ser is not None:

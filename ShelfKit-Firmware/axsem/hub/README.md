@@ -42,6 +42,7 @@ The protocol, the frame format, the retry rules and the exact log lines are in
 | `SHELF_NODE_ID` | Must stay `SL_NODE_HUB` (`0x0001`) — tags address the hub, not a node id |
 | `SHELF_NET_ID` | Network id, must match every tag in the fleet (`0x5A`) |
 | `SHELF_POWER_LINES` | Hold the panel supply (U4, PA5) on from boot. Not a radio setting; leave off. PA2 (U5) is always parked low |
+| `HUB_DISPLAY` | The hub's own panel (0 since 1.1.0-62). With 0 the `D` command answers `ERR cmd`, the banner says `show=0 bgshow=0` and the server's hub display leaves the hub alone. Build with `--define HUB_DISPLAY=1` once the PB5-RST trace is cut (see below) |
 
 ## Building and flashing
 
@@ -95,6 +96,11 @@ python ../../ShelfKit-Server/shelfkit/hubhost.py COM4 serve images/     # push n
   reliable per frame, so a slow link shows up as `att=N` on individual frames, not as a corrupted panel.
 
 ## Showing an image on the hub's own panel
+
+**Off by default (`HUB_DISPLAY 0`).** On an unmodified board the image never lands: it arrives
+over serial on PB5, which is also the panel's RST, so every byte resets the panel. The same
+board shows images fine as a tag, because there the image comes over the radio. Cut the trace
+and pull RST up (next paragraphs), then build with `HUB_DISPLAY=1`.
 
 `D<msg><chk:2>` carries the same `SM_OP_IMG_BEGIN/CHUNK/END` messages a tag receives over
 the air, and feeds them to the tag's `img_rx.c` (copied here with `epd.c`). The hub answers

@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import hubhost, prefs as prefs_mod
-from .flasher import Flasher, axsdb_problem, resolve_axsdb
+from .flasher import Flasher, axsdb_problem, resolve_axsdb, same_port
 from .gpio_config import GpioConfig
 from .hub_display import HubDisplay
 from .serial_link import DEFAULT_BAUD, PortSpec, SerialWorker, available_ports
@@ -37,10 +37,23 @@ SM_OP_SET_ID = 7
 # Erases the tag's flash and resets it into a fresh random identity
 SM_OP_WIPE = 8
 SM_OP_SET_POLL = 13     # shelfmsg.h: [1..2] idle check-in interval in seconds, little endian
+SM_OP_SET_RAIL = 15     # shelfmsg.h: [1] 0 = NFC tap (rail held), 1 = battery saver (rail off)
+# The first Axsem tag firmware that knows SM_OP_SET_RAIL. An older one ACKs the frame (the link
+# layer answers before the application looks) and ignores it, so the server would record a
+# mode the tag never took: older or unknown firmware is refused instead.
+RAIL_MIN_FW = (1, 1, 0, 62)
 # What the tag inspector offers. A tag that was never told anything runs on its firmware
 # default, SHELF_POLL_IDLE_S in the tag's shelf_config.h.
 POLL_INTERVALS_S = (60, 300, 1800, 7200)
 POLL_DEFAULT_S = 300
+# What a hub banner can advertise ("*** ShelfKit hub ... dump=1 batch=1 ..."):
+#   dump    forwards tag DATA payloads (flash read-back)
+#   batch   B lines: several DATA frames per command
+#   show    D lines: an image on the hub's own panel
+#   unarm   U<addr>: take a pre-arm back
+#   wait    W<addr><hh>: a one-shot "wait hh*10 s" in one tag's next poll reply
+#   bgshow  the hub keeps answering polls while its own panel refreshes
+HUB_FLAGS = ("dump", "batch", "show", "unarm", "wait", "bgshow")
 # What the tag logs when it has handled one (see axsem/label/src/fw_rx.c): "id set 0102"
 # or "id set FAILED, ...". The link-layer ACK only proves the frame arrived.
 RE_ID_RESULT = re.compile(r"id set (\S+)")
@@ -263,6 +276,14 @@ class App:
         # reset, so nothing may be written to it until the refresh is done.
         self.display_busy = False
         self._arming: set[int] = set()      # tags whose pre-arm is awaiting the hub's answer
+        self._caps_seen: dict[str, dict] = {}   # the last hub banner's flags, per pane
+        # Which tags the hub holds a pre-arm for, as far as the server knows (addr -> when
+        # sent). Cleared by the reply that consumed it, a cmd=00 reply, U, a hub reset, or
+        # age. Keeps the hub's 32 slots for the tags that poll soonest.
+        self._armed: dict[int, float] = {}
+        self._poll_prev: dict[int, float] = {}  # a tag's check-in before its last one
+        self._stagger_at: dict[int, float] = {} # when a tag was last asked to shift (W)
+        self._air: deque = deque()              # (when, seconds) the hub transmitted
         self.progress = ""
         self.tags: dict[int, int] = {}
         # How a pushed image is fitted and dithered when its job does not say
@@ -373,6 +394,7 @@ class App:
                 "col": row["grid_col"],
                 "poll_s": row.get("poll_s"),
                 "nfc_url": row.get("nfc_url"),
+                "rail_off": row.get("rail_off"),
             }
         threading.Thread(target=self._restore_label_thumbs, name="restore-thumbs",
                          daemon=True).start()
@@ -783,11 +805,17 @@ class App:
                 pane.hub_seen = True
             rsp = RE_RSP.match(text)
             if rsp:
-                self.rsp_cmd[int(rsp.group(1), 16)] = (int(rsp.group(2), 16), time.time())
+                rsp_addr, rsp_val = int(rsp.group(1), 16), int(rsp.group(2), 16)
+                self.rsp_cmd[rsp_addr] = (rsp_val, time.time())
+                # cmd=01 consumed the pre-arm; cmd=00 says the hub had none either way
+                self._armed.pop(rsp_addr, None)
+                self._air_add(hubhost.air_s(hubhost.POLL_RSP_LEN))
             match = RE_POLL.match(text)
             if match:
                 addr = int(match.group(1), 16)
                 self.tags[addr] = self.tags.get(addr, 0) + 1
+                if " dup" not in text:
+                    self._poll_prev[addr] = self.tag_seen.get(addr, 0.0)
                 self.tag_seen[addr] = time.time()
                 fw = RE_POLL_FW.search(text)
                 up_seen = RE_POLL_UP.search(text)
@@ -838,9 +866,12 @@ class App:
         if counted is not None:
             # the tag is listening right now: hand it its next queued command
             self._pump_queue(counted)
-            self._rearm_pending(only=counted)   # a second command for it is still waiting
+            self._rearm_pending()               # its second command, or a slot that came free
+            self._maybe_stagger(counted)
         if hub_booted:
-            self._rearm_pending()               # a reset hub forgot every pre-arm
+            with self.lock:
+                self._armed.clear()             # a reset hub forgot every pre-arm
+            self._rearm_pending()
             if not self.prefs.get("hub_led", True):
                 threading.Timer(HEARTBEAT_OPEN_DELAY_S, self.sync_hub_led).start()
         if event is not None:
@@ -970,6 +1001,15 @@ class App:
                     "nfc_pending": any(
                         j["addr"] == addr and j["kind"] == "nfc"
                         and j["state"] in ("pending", "running") for j in self.queue),
+                    # the power mode the tag acknowledged (None = never set: the firmware
+                    # default, NFC tap), a change still queued, and whether its firmware
+                    # can take one at all
+                    "rail_off": meta.get("rail_off"),
+                    "rail_pending": next(
+                        (bool(j["params"].get("off")) for j in reversed(self.queue)
+                         if j["addr"] == addr and j["kind"] == "rail"
+                         and j["state"] in ("pending", "running")), None),
+                    "rail_supported": self.rail_supported(addr)[0],
                     "poll_pending_s": next(
                         (j["params"].get("seconds") for j in reversed(self.queue)
                          if j["addr"] == addr and j["kind"] == "interval"
@@ -1003,6 +1043,7 @@ class App:
                 "firmware": self.firmware_candidates(),
                 "dump": self.dump,
                 "queue": self.queue_jobs(),
+                "airtime": self.airtime(),
                 "hub_caps": self.hub_capabilities(),
                 "hub_display": self.hubdisp.info(),
                 "prefs": self._prefs_view(),
@@ -1138,6 +1179,7 @@ class App:
         if not pane.removed and pane.worker.is_open:
             return {"ok": False, "error": f"{pane.spec.name} is already on {pane.spec.port}. "
                     "Remove it first"}
+        self._caps_seen.pop(key, None)       # another device: read its banner afresh
         was_removed = pane.removed
         self.open_pane(key, port, baud)      # also un-removes it and claims its GPIO pins
         if not pane.worker.is_open:
@@ -1150,6 +1192,55 @@ class App:
                 self._save_setting(f"pane.{key}.port", "")
             return {"ok": False, "error": f"{port} didn't open: {status}"}
         self._event("settings", None, f"{pane.spec.name} added on {port}")
+        return {"ok": True}
+
+    def change_port(self, key: str, port: str | None, baud=None) -> dict:
+        """Move a listed hub (or debug port) to another serial port and open it there.
+        If the new port won't open, the old port and baud are put back (and reopened when
+        they were open)."""
+        pane = self.panes.get(key)
+        if pane is None:
+            return {"ok": False, "error": f"no pane {key}"}
+        if pane.removed:
+            return {"ok": False, "error": f"{pane.spec.name} is removed. Add it instead"}
+        port = (port or "").strip().strip('"')
+        if not port or len(port) > 200:
+            return {"ok": False, "error": "Pick a serial port"}
+        if baud not in (None, ""):
+            try:
+                baud = max(300, int(baud))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": f"bad baud rate {baud!r}"}
+        other = [p.spec.port for k, p in self.panes.items()
+                 if k != key and not p.removed and p.spec.port]
+        if any(same_port(port, o) for o in other):
+            return {"ok": False, "error": f"{port} is already used by the other port"}
+        if self.flash.active and (self.flash.pane == key or same_port(self.flash.port or "", port)):
+            return {"ok": False, "error": "That port is being used to flash. Wait for it to finish"}
+        if key == self.hub_key() and (self.sending or self.display_busy
+                                      or self.dump.get("active")
+                                      or any(j["state"] == "running" for j in self.queue)):
+            return {"ok": False, "error": "The hub is busy with a transfer. Wait for it first"}
+        old_port, old_baud = pane.spec.port, pane.spec.baud
+        was_open = pane.worker.is_open
+        if was_open and same_port(old_port, port) and baud in (None, "", old_baud):
+            return {"ok": True}
+        self._caps_seen.pop(key, None)       # another device: read its banner afresh
+        if was_open:
+            pane.worker.close()
+        self.open_pane(key, port, baud)
+        if not pane.worker.is_open:
+            status = pane.worker.status
+            with self.lock:
+                pane.spec.port = pane.worker.spec.port = old_port
+                pane.spec.baud = pane.worker.spec.baud = old_baud
+            self.gpio.apply(pane)
+            if was_open and old_port:
+                self.open_pane(key)
+            return {"ok": False, "error": f"{port} didn't open: {status}"
+                    + (f". Kept {old_port}" if old_port else "")}
+        self._event("settings", None, f"{pane.spec.name} moved to {port}"
+                    + (f" (was {old_port})" if old_port and not same_port(old_port, port) else ""))
         return {"ok": True}
 
     def _unremove(self, pane) -> None:
@@ -1578,11 +1669,23 @@ class App:
             if not self._ping_hub(key, cancel):
                 self.note(key, "# hub did not answer P - right port, hub flashed?")
                 return
-            self.note(key, f"# firmware {name}: {len(image)} B, {total} frames -> {addr:04X}")
+            self._unarm_all(keep=addr)      # the hub is tied up for a while: see _unarm_all
+            # Batched like an image (B lines of BATCH_FRAMES): the tag erases every sector at
+            # BEGIN and acknowledges a chunk before it writes it (~1-3 ms for 28 bytes), so
+            # chunks can follow back to back. Halves an update's time on the hub and the
+            # tag's receiver time (Documentation/parallel-push-investigation.md, option 1).
+            # BEGIN still goes alone, followed by the erase settle.
+            caps = self.hub_capabilities(probe=True)
+            step = hubhost.BATCH_FRAMES if caps.get("batch") else 1
+            self.note(key, f"# firmware {name}: {len(image)} B, {total} frames -> {addr:04X}"
+                      + (f", {step} per command" if step > 1 else ""))
             started = time.time()
-            for index, payload in enumerate(firmware.frames(image), 1):
+            payloads = list(firmware.frames(image))
+            index = 0
+            while index < len(payloads):
+                group = payloads[index:index + (1 if index == 0 else step)]
                 if cancel.is_set():
-                    self.note(key, f"# cancelled at frame {index}/{total}")
+                    self.note(key, f"# cancelled at frame {index + 1}/{total}")
                     return
                 # A tag that is storing an update never polls: its poll timer steps aside
                 # while the transfer runs. A poll from it now means it restarted (a weak
@@ -1593,24 +1696,28 @@ class App:
                 with self.lock:
                     polled = self.tag_seen.get(addr, 0.0) > started + FLASH_POLL_GRACE_S
                 if polled:
-                    self.note(key, f"# {addr:04X} polled at frame {index}/{total}: it restarted "
-                                   "or dropped the update, so the rest would be thrown away. "
-                                   "Stopped - check its battery")
+                    self.note(key, f"# {addr:04X} polled at frame {index + 1}/{total}: it "
+                                   "restarted or dropped the update, so the rest would be thrown "
+                                   "away. Stopped - check its battery")
                     return
-                if not self._send_frame(key, addr, payload, cancel):
+                sent_ok = (self._send_frame(key, addr, group[0], cancel) if len(group) == 1
+                           else self._send_batch(key, addr, group, cancel))
+                if not sent_ok:
                     if cancel.is_set():
-                        self.note(key, f"# cancelled at frame {index}/{total}")
+                        self.note(key, f"# cancelled at frame {index + 1}/{total}")
                     else:
-                        self.note(key, f"# gave up at frame {index}/{total} "
+                        self.note(key, f"# gave up at frame {index + 1}/{total} "
                                        f"(last hub answer: {self.last_answer})")
                     return
+                before = index
+                index += len(group)
                 with self.lock:
                     self.progress = f"{index}/{total}"
-                if index == 1:
+                if before == 0:
                     # BEGIN makes the tag erase its flash: give it room before
                     # the first chunk, else that frame just needs a retry
                     cancel.wait(FLASH_ERASE_SETTLE_S)
-                elif index % 100 == 0:
+                elif index // 100 != before // 100:
                     self.note(key, f"# frame {index}/{total}")
             ok = True
             self.note(key, f"# {addr:04X} has the new firmware, it is resetting")
@@ -1680,15 +1787,19 @@ class App:
     def _scan_caps(self, pane) -> dict:
         with self.lock:
             lines = [entry[3] for entry in pane.log]
-        dump = batch = banner = show = None
         for line in reversed(lines):
             if "*** ShelfKit hub" in line:
-                banner = line.strip()
-                dump = "dump=1" in line
-                batch = "batch=1" in line
-                show = "show=1" in line
-                break
-        return {"key": pane.key, "dump": dump, "batch": batch, "show": show, "banner": banner}
+                caps = {"key": pane.key, "banner": line.strip()}
+                for flag in HUB_FLAGS:
+                    caps[flag] = f"{flag}=1" in line
+                # remembered: the banner scrolls out of the log, the hub stays the same
+                # (a reset or a reflash prints a new one, which replaces this)
+                self._caps_seen[pane.key] = caps
+                return dict(caps)
+        seen = self._caps_seen.get(pane.key)
+        if seen is not None:
+            return dict(seen)
+        return {"key": pane.key, "banner": None, **{flag: None for flag in HUB_FLAGS}}
 
     def hub_capabilities(self, probe: bool = False) -> dict:
         """What the flashed hub can do, read off its boot banner.
@@ -1701,7 +1812,7 @@ class App:
         key = self.hub_key()
         pane = self.panes.get(key)
         if pane is None:
-            return {"key": key, "dump": None, "batch": None, "show": None, "banner": None}
+            return {"key": key, "banner": None, **{flag: None for flag in HUB_FLAGS}}
         caps = self._scan_caps(pane)
         if caps["banner"] is None and probe:
             # The banner is printed once, at boot. If the server started later it
@@ -1956,6 +2067,71 @@ class App:
         self._event("interval", hex_code, f"{seconds} s")
         return {"ok": True, "id": hex_code, "seconds": seconds}
 
+    def rail_supported(self, addr: int) -> tuple[bool, str | None]:
+        """(the tag's firmware takes SM_OP_SET_RAIL, or why not)."""
+        info = self.tag_fw.get(addr)
+        if info is None:
+            return False, ("its firmware version is not known yet: it is reported on the "
+                           "first check-in after a reset or a tap")
+        try:
+            have = tuple(int(x) for x in str(info["version"]).split(".")) + (int(info["build"]),)
+        except (KeyError, TypeError, ValueError):
+            return False, "its firmware version could not be read"
+        if have < RAIL_MIN_FW:
+            want = ".".join(str(x) for x in RAIL_MIN_FW[:3]) + f"-{RAIL_MIN_FW[3]}"
+            got = f"{info['version']}-{info['build']}"
+            return False, f"it runs {got}; the power mode needs {want} or later"
+        return True, None
+
+    def set_rail_mode(self, addr: int, off) -> dict:
+        """Switch a tag between NFC tap (rail held) and battery saver (SM_OP_SET_RAIL).
+
+        One DATA frame. The tag stores the mode next to its check-in interval and, when it
+        changed, restarts into it right after the ACK - so its next poll reports the version
+        like any reset. The ACK is the confirmation, as for the interval.
+        """
+        off = bool(off)
+        ok, why = self.rail_supported(addr)
+        if not ok:
+            return {"ok": False, "error": f"{addr:04X}: {why}"}
+        key = self.hub_key()
+        pane = self.panes.get(key)
+        if pane is None:
+            return {"ok": False, "error": "no hub pane"}
+        if not pane.worker.is_open:
+            return {"ok": False, "error": f"open the {pane.spec.name} port first"}
+        cancel = threading.Event()
+        if not self._ping_hub(key, cancel):
+            return {"ok": False, "error": "the hub did not answer P"}
+        mode = "battery saver" if off else "NFC tap"
+        with self.lock:
+            self.status = f"setting {addr:04X} to {mode} ..."
+        if not self._send_frame(key, addr, bytes([SM_OP_SET_RAIL, 1 if off else 0]), cancel):
+            with self.lock:
+                self.status = f"{addr:04X} did not acknowledge the power mode"
+            return {"ok": False, "error": "the tag did not acknowledge"}
+        hex_code = f"{addr:04X}"
+        with self.lock:
+            meta = self.tag_meta.setdefault(addr, {"alias": None, "notes": None,
+                                                   "row": None, "col": None})
+            meta["rail_off"] = 1 if off else 0
+            self.status = f"{hex_code} now runs in {mode} mode"
+        if self.store is not None:
+            self.store.update_tag(hex_code, rail_off=1 if off else 0)
+        self._event("rail", hex_code, mode)
+        return {"ok": True, "id": hex_code, "off": off}
+
+    def queue_rail_mode(self, addr: int, mode) -> dict:
+        """Queue a power-mode change ("hold" or "off") for the tag's next check-in."""
+        if mode not in ("hold", "off"):
+            return {"ok": False, "error": "the mode must be hold or off"}
+        ok, why = self.rail_supported(addr)
+        if not ok:
+            return {"ok": False, "error": f"{addr:04X}: {why}"}
+        off = mode == "off"
+        label = "battery saver (rail off)" if off else "NFC tap (rail held)"
+        return self.enqueue("rail", addr, label, off=off)
+
     def queue_poll_interval(self, addr: int, seconds) -> dict:
         """Queue an interval change for the tag's next check-in (it only listens then)."""
         try:
@@ -2201,76 +2377,222 @@ class App:
                 return True
         return False
 
-    # ── alternating transfers ─────────────────────────────────────────────
-    # A tag listens for ~2 s after its poll, but once it has received BEGIN it stays
-    # awake until END (the tag's image timeout is idle-based, 30 s). That makes it safe
-    # to take turns: while the running transfer waits between batches, another tag that
-    # has just polled can start its own transfer and advance one batch at a time.
-    # One extra session is enough - the point is that no tag waits for a whole transfer
-    # to finish, not that N transfers run at once (the radio is half duplex anyway).
+    # ── several transfers at once ─────────────────────────────────────────
+    # Most of a compressed label's transfer is waiting: ~2 s after BEGIN while the tag resets
+    # its panel, and ~0.5-1.5 s after each ZEND while it decodes a plane. The hub's radio is
+    # idle all that time. So the image worker runs a small scheduler: a tag that polls while
+    # another transfer is waiting gets its own BEGIN at once, and each session sends its next
+    # batch as soon as its own wait is over (Documentation/parallel-push-investigation.md,
+    # option 1). Capped, because a tag stays awake with its receiver on from BEGIN to END:
+    # interleaving many long transfers would keep every tag listening for all of them.
     YIELD_WINDOW_S = 1.5    # a tag is listening this long after its poll
+    MAX_SESSIONS = 3        # transfers in flight at once (compressed labels)
+    HEAVY_FRAMES = 100      # a transfer longer than this (raw photo, firmware) runs alone
+    SESSION_WINDOW_S = 12.0 # how long a joining tag's frame may be retried before it is deferred
+    ADMIT_POLL_S = 0.05     # how often a waiting scheduler looks for a tag that just polled
 
-    def _interloper_start(self, key: str, mine: int, cancel):
-        """Take a queued transfer for another listening tag, send its BEGIN."""
+    def _session_admit(self, key: str, busy: set[int], cancel):
+        """Start a queued transfer for another tag that is listening now: its BEGIN, then
+        it waits out its own panel reset while the others carry on. None if there is none."""
         with self.lock:
             now = time.time()
-            job = next(
-                (j for j in self.queue
-                 if j["state"] == "pending"
-                 and j["kind"] in ("image", "service")
-                 and j["addr"] != mine
-                 and j["params"].get("staged")
-                 and now - self.tag_seen.get(j["addr"], 0.0) <= self.YIELD_WINDOW_S),
-                None,
-            )
+            job = None
+            for j in self.queue:
+                if (j["state"] != "pending" or j["kind"] not in ("image", "service")
+                        or j["addr"] in busy or not j["params"].get("staged")
+                        or j.get("not_before", 0.0) > now
+                        or now - self.tag_seen.get(j["addr"], 0.0) > self.YIELD_WINDOW_S):
+                    continue
+                reply = self.rsp_cmd.get(j["addr"])
+                if reply and reply[0] == 0 and now - reply[1] < 3.0:
+                    continue            # told "nothing queued": its receiver is closing
+                if len(j["params"]["staged"][0]) > self.HEAVY_FRAMES:
+                    continue
+                job = j
+                break
             if job is None:
                 return None
             job["state"] = "running"
+            job["in_session"] = True
         self._job_started(job)
         addr = job["addr"]
         frames = list(job["params"]["staged"][0])
         if not frames:
-            self._interloper_fail(job, "no frames")
+            self._session_fail(job, "no frames")
             return None
-        self.note(key, f"# {addr:04X} alternating while {mine:04X} transfers")
-        if not self._send_frame(key, addr, frames[0], cancel):
-            self._interloper_fail(job, f"first frame not acknowledged ({self.last_answer})")
+        self.note(key, f"# {addr:04X} joins: {len(frames)} frames alongside the running transfer")
+        if not self._send_frame(key, addr, frames[0], cancel, window=self.SESSION_WINDOW_S):
+            self._session_defer(job, f"first frame not acknowledged ({self.last_answer})")
             return None
-        cancel.wait(hubhost.BEGIN_SETTLE_S)
-        return {"job": job, "addr": addr, "frames": frames, "sent": 1}
+        return {"job": job, "addr": addr, "frames": frames, "sent": 1,
+                "ready_at": time.monotonic() + hubhost.BEGIN_SETTLE_S}
 
-    def _interloper_fail(self, job: dict, why: str) -> None:
+    def _session_step(self, key: str, session: dict, step: int, cancel,
+                      window: float | None = None) -> tuple[bool, bool]:
+        """Send a session's next group. (sent ok, transfer complete)."""
+        frames = session["frames"]
+        group = _cut_at_zend(frames[session["sent"]:session["sent"] + step])
+        if not group:
+            return True, True
+        if len(group) == 1:
+            ok = self._send_frame(key, session["addr"], group[0], cancel, window=window)
+        else:
+            ok = self._send_batch(key, session["addr"], group, cancel, window=window)
+        if not ok:
+            return False, False
+        session["sent"] += len(group)
+        now = time.monotonic()
+        session["ready_at"] = (now + hubhost.decode_settle(group[-1])
+                               if group[-1] and group[-1][0] == hubhost.OP_ZEND else now)
+        return True, session["sent"] >= len(frames)
+
+    def _session_fail(self, job: dict, why: str) -> None:
         with self.lock:
             job["state"] = "failed"
             job["error"] = why
+            job.pop("in_session", None)
         self._job_log(job, result="failed", error=why, ended_at=time.time())
         self._event("fail", f"{job['addr']:04X}", job["label"])
 
-    def _interloper_step(self, key: str, inter: dict, step: int, cancel) -> bool:
-        """One batch of the interloper. False when it is finished or dead."""
-        group = _cut_at_zend(inter["frames"][inter["sent"]:inter["sent"] + step])
-        if not group:
-            return False
-        ok = self._send_batch(key, inter["addr"], group, cancel)
-        if not ok:
-            self._interloper_fail(inter["job"], f"batch failed ({self.last_answer})")
-            return False
-        inter["sent"] += len(group)
-        if inter["sent"] >= len(inter["frames"]):
+    def _session_defer(self, job: dict, why: str) -> None:
+        """A joining transfer that did not get through goes back to the queue (like a
+        deferred job): it starts again from BEGIN at the tag's next poll."""
+        if job.get("stop"):
             with self.lock:
-                inter["job"]["state"] = "done"
-                inter["job"]["error"] = None
-            self._job_log(inter["job"], result="done", error=None, ended_at=time.time())
-            self.note(key, f"# {inter['addr']:04X} has the image, its panel is refreshing")
-            self._event("ok", f"{inter['addr']:04X}", inter["job"]["label"])
-            return False
-        return True
+                job["state"] = "cancelled"
+                job.pop("in_session", None)
+            self._job_log(job, result="cancelled", ended_at=time.time())
+            return
+        if job.get("tries", 0) + 1 >= self.JOB_TRIES:
+            self._session_fail(job, why)
+            return
+        with self.lock:
+            job["tries"] = job.get("tries", 0) + 1
+            job["state"] = "pending"
+            job["error"] = why
+            job["not_before"] = time.time() + self.JOB_RETRY_S
+            job.pop("in_session", None)
+        self._job_log(job, result="pending", tries=job["tries"], error=why[:200])
+        self.note(self.hub_key(), f"# {job['addr']:04X}: {why}, will retry at its next poll")
+        self._prearm(job["addr"])
 
-    def _send_batch(self, key: str, addr: int, frames: list[bytes], cancel) -> bool:
+    def _session_done(self, key: str, job: dict) -> None:
+        """A joined transfer finished: the same bookkeeping the main one gets."""
+        addr = job["addr"]
+        params = job["params"]
+        name = Path(params.get("path") or f"service-{addr:04X}.png").name
+        render_key = params["staged"][1] if params.get("staged") else None
+        with self.lock:
+            job["state"] = "done"
+            job["error"] = None
+            job.pop("in_session", None)
+            self.tag_push[addr] = (name, time.time(), render_key)
+        self._job_log(job, result="done", error=None, ended_at=time.time())
+        self.note(key, f"# {addr:04X} has the image, its panel is refreshing")
+        if self.store is not None:
+            try:
+                self.store.record_push(f"{addr:04X}", name, render_key)
+            except Exception as exc:  # noqa: BLE001 - storage must not break a push
+                self.note(key, f"# storage: {exc}")
+        self._event("ok", f"{addr:04X}", job["label"])
+
+    # ── air time and pre-arms ─────────────────────────────────────────────
+    def _air_add(self, seconds: float) -> None:
+        now = time.time()
+        with self.lock:
+            self._air.append((now, seconds))
+            while self._air and now - self._air[0][0] > 3600:
+                self._air.popleft()
+
+    def airtime(self) -> dict:
+        """The hub's estimated transmission time over the last hour, against the 1 % of the
+        868.0-868.6 MHz sub-band (36 s per hour)."""
+        now = time.time()
+        with self.lock:
+            total = sum(sec for at, sec in self._air if now - at <= 3600)
+            armed = len(self._armed)
+        return {"last_hour_s": round(total, 2), "budget_s": hubhost.DUTY_BUDGET_S,
+                "percent": round(100 * total / hubhost.DUTY_BUDGET_S, 1), "armed": armed}
+
+    def _air_for(self, payloads: list[bytes], attempts: int) -> None:
+        """Book a command's frames: each once, plus the extra attempts the hub reported."""
+        if not payloads:
+            return
+        extra = max(0, attempts - 1) * hubhost.air_s(len(payloads[0]))
+        self._air_add(sum(hubhost.air_s(len(p)) for p in payloads) + extra)
+
+    def _unarm(self, addr: int) -> None:
+        """Take a pre-arm back (hub firmware with U); without it the arm just runs out."""
+        with self.lock:
+            had = self._armed.pop(addr, None) is not None
+            pane = self.panes.get(self.hub_key())
+        if not had or pane is None or not pane.worker.is_open:
+            return
+        if self.hub_capabilities().get("unarm"):
+            pane.worker.write(f"U{addr:04x}\n".encode("ascii"))
+
+    def _unarm_all(self, keep: int | None = None) -> None:
+        """Before the hub is tied up (a long transfer, its own panel): a tag polling now
+        would be told "data follows", hold its receiver for the whole window and get
+        nothing. Re-armed by _rearm_pending() afterwards."""
+        with self.lock:
+            addrs = [a for a in self._armed if a != keep]
+        for addr in addrs:
+            self._unarm(addr)
+
+    def _predicted_poll(self, addr: int) -> float:
+        """When a tag should check in next: its last poll plus its interval (default 300 s)."""
+        with self.lock:
+            seen = self.tag_seen.get(addr, 0.0)
+            own = (self.tag_meta.get(addr) or {}).get("poll_s") or POLL_DEFAULT_S
+        return seen + own if seen else 0.0
+
+    STAGGER_GAP_S = 2.0         # two check-ins closer than this compete for the hub
+    STAGGER_EVERY_S = 3600.0    # ask one tag to shift at most this often
+
+    def _maybe_stagger(self, addr: int) -> None:
+        """Spread tags whose check-ins have drifted together (option 3 of the investigation).
+
+        When an idle tag polls within STAGGER_GAP_S of another tag, ask the hub (W) to make
+        its NEXT reply say "wait one interval plus 10 s": that one interval comes out 10 s
+        longer and the two tags drift apart. Free for the tag (one longer gap), understood
+        by every tag firmware, and only for tags at their steady idle rate - never one with
+        work queued or in its fast burst."""
+        now = time.time()
+        with self.lock:
+            if not self.hub_capabilities().get("wait"):
+                return
+            if now - self._stagger_at.get(addr, 0.0) < self.STAGGER_EVERY_S:
+                return
+            if any(j["addr"] == addr and j["state"] in ("pending", "running") for j in self.queue):
+                return
+            prev = self._poll_prev.get(addr, 0.0)
+            seen = self.tag_seen.get(addr, 0.0)
+            own = (self.tag_meta.get(addr) or {}).get("poll_s") or POLL_DEFAULT_S
+            gap = seen - prev
+            if not prev or abs(gap - own) > 0.15 * own:
+                return                  # not at its idle rate (burst, cooldown, back-off)
+            close = any(other != addr and abs(t - seen) < self.STAGGER_GAP_S
+                        for other, t in self.tag_seen.items())
+            if not close:
+                return
+            wait = int(own // 10) + 1   # tens of seconds: one interval plus 10 s
+            if wait > 255:
+                return
+            self._stagger_at[addr] = now
+            pane = self.panes.get(self.hub_key())
+        if pane is None or not pane.worker.is_open:
+            return
+        pane.worker.write(f"W{addr:04x}{wait:02x}\n".encode("ascii"))
+        self.note(self.hub_key(), f"# {addr:04X} checks in within {self.STAGGER_GAP_S:.0f} s of "
+                                  f"another tag: its next interval is {wait * 10} s to spread them")
+
+    def _send_batch(self, key: str, addr: int, frames: list[bytes], cancel,
+                    window: float | None = None) -> bool:
         """Several DATA frames in one 'B' line: one SENT answer for the batch."""
         pane = self.panes[key]
         line = (hubhost.build_batch_line(addr, frames) + "\n").encode("ascii")
-        end = time.monotonic() + hubhost.CMD_RETRY_WINDOW_S
+        end = time.monotonic() + (window or hubhost.CMD_RETRY_WINDOW_S)
         self.last_answer = None
         attempt = 0
         while time.monotonic() < end:
@@ -2289,6 +2611,7 @@ class App:
                 return False
             match = self._wait_line(key, hubhost.RE_SENT, start, hubhost.CMD_TIMEOUT_S)
             if match is not None:
+                self._air_for(frames, int(match.group(3)))
                 self.last_answer = match.group(2)
                 if int(match.group(1), 16) == addr and self.last_answer == "ok":
                     return True
@@ -2300,11 +2623,12 @@ class App:
                 return False
         return False
 
-    def _send_frame(self, key: str, addr: int, payload: bytes, cancel) -> bool:
+    def _send_frame(self, key: str, addr: int, payload: bytes, cancel,
+                    window: float | None = None) -> bool:
         """One reliable DATA frame: write the S line, wait for its SENT answer."""
         pane = self.panes[key]
         line = (hubhost.build_line("S", addr, payload) + "\n").encode("ascii")
-        end = time.monotonic() + hubhost.CMD_RETRY_WINDOW_S
+        end = time.monotonic() + (window or hubhost.CMD_RETRY_WINDOW_S)
         self.last_answer = None
         attempt = 0
         while time.monotonic() < end:
@@ -2320,6 +2644,7 @@ class App:
                 return False
             match = self._wait_line(key, hubhost.RE_SENT, start, hubhost.CMD_TIMEOUT_S)
             if match is not None:
+                self._air_for([payload], int(match.group(3)))
                 self.last_answer = match.group(2)
                 if int(match.group(1), 16) == addr and self.last_answer == "ok":
                     return True
@@ -2396,7 +2721,7 @@ class App:
                 except Exception as exc:  # noqa: BLE001 - report at click time
                     return {"ok": False, "error": f"cannot prepare the image: {exc}"}
             replaced = []
-            if kind in ("interval", "nfc"):
+            if kind in ("interval", "nfc", "rail"):
                 # only the newest choice matters: drop one that is still waiting
                 replaced += [j for j in self.queue
                              if j["addr"] == addr and j["state"] == "pending" and j["kind"] == kind]
@@ -2448,6 +2773,7 @@ class App:
             return False, "the hub did not answer P"
         if not self.hub_capabilities(probe=True).get("show"):
             return False, "the hub firmware has no serial image command (banner lacks show=1)"
+        self._unarm_all()       # re-armed by the display's caller when the panel is done
         msgs = list(hubhost.image_messages(bw, red, hubhost.SER_CHUNK, compress=False))
         for i, msg in enumerate(msgs):
             edge = i == 0 or i == len(msgs) - 1
@@ -2475,9 +2801,15 @@ class App:
         with self.lock:
             pane = self.panes.get(self.hub_key())
             ok = pane is not None and pane.worker.is_open and not self.display_busy
+            # The hub holds PREARM_SLOTS tags. When they are taken, this tag waits for a slot
+            # (_rearm_pending() hands them out, soonest poll first) instead of getting
+            # "ERR full" and a poll that closes on cmd=00.
+            if ok and addr not in self._armed and len(self._armed) >= self.PREARM_SLOTS:
+                ok = False
         if not ok:
             return
         with self.lock:
+            self._armed[addr] = time.time()
             start = pane.seq
             if addr in self._arming:        # one confirmation at a time per tag
                 pane.worker.write(f"Q{addr:04x}\n".encode("ascii"))
@@ -2516,9 +2848,13 @@ class App:
                 self.note(key, f"# pre-arm {addr:04X}: no answer from the hub, "
                                f"sent again ({attempt + 2}/{self.PREARM_TRIES})")
             if answer is None:
+                with self.lock:
+                    self._armed.pop(addr, None)
                 self.note(key, f"# pre-arm {addr:04X}: the hub never answered, "
                                "the tag's next poll will NOT be flagged")
             elif answer != "OK data":
+                with self.lock:
+                    self._armed.pop(addr, None)
                 self.note(key, f"# pre-arm {addr:04X}: the hub refused it ({answer}), "
                                "the tag's next poll will NOT be flagged")
         finally:
@@ -2526,6 +2862,7 @@ class App:
                 self._arming.discard(addr)
 
     PREARM_SLOTS = 32       # the hub remembers this many tags at once (PREARM_SLOTS in its main.c)
+    ARM_STALE_S = 2 * 3600.0  # forget an arm the hub never consumed (longest idle interval)
 
     def _rearm_pending(self, only: int | None = None) -> None:
         """Make sure the hub still has a pre-arm for every tag with a pending command.
@@ -2537,13 +2874,22 @@ class App:
         tag's second queued command is still waiting after the first one started.
         Called for those moments; `only` limits it to one tag."""
         with self.lock:
+            now = time.time()
+            # an arm the hub never reported back (a lost RSP line) does not hold a slot for ever
+            for addr, at in list(self._armed.items()):
+                if now - at > self.ARM_STALE_S:
+                    del self._armed[addr]
             addrs: list[int] = []
             for job in self.queue:
                 if job["state"] == "pending" and job["addr"] not in addrs:
                     addrs.append(job["addr"])
-        if only is not None:
-            addrs = [a for a in addrs if a == only]
-        for addr in addrs[:self.PREARM_SLOTS]:
+            if only is not None:
+                addrs = [a for a in addrs if a == only]
+            addrs = [a for a in addrs if a not in self._armed]
+            free = self.PREARM_SLOTS - len(self._armed)
+        # the tags that will poll soonest get the free slots
+        addrs.sort(key=self._predicted_poll)
+        for addr in addrs[:max(0, free)]:
             self._prearm(addr)
 
     def queue_jobs(self) -> list[dict]:
@@ -2572,6 +2918,8 @@ class App:
                            else "nothing was queued")
         for job in dropped:
             self._job_log(job, result="cancelled", ended_at=time.time())
+        for addr in {job["addr"] for job in dropped}:
+            self._unarm(addr)
         if cancelled:
             self._event("cancel", None, f"{cancelled} queued command(s)")
         return {"ok": True, "cancelled": cancelled}
@@ -2586,6 +2934,12 @@ class App:
             if job["state"] == "pending":
                 job["state"] = "cancelled"
                 self.status = f"cancelled the {job['kind']} command for {hex_code}"
+                unarm = not any(j["addr"] == job["addr"] and j["state"] == "pending"
+                                for j in self.queue)
+            elif job["state"] == "running" and job.get("in_session"):
+                job["stop"] = True      # a transfer that joined another: stopped on its own
+                self.status = f"stopping the {job['kind']} command for {hex_code} ..."
+                return {"ok": True, "stopping": True}
             elif job["state"] == "running":
                 # the same stop the "Cancel all" button gives the running command
                 stopped = False
@@ -2603,6 +2957,8 @@ class App:
                 return {"ok": False, "error": "it has already finished"}
         self._job_log(job, result="cancelled", ended_at=time.time())
         self._event("cancel", hex_code, f"{job['kind']} command")
+        if unarm:
+            self._unarm(job["addr"])    # nothing left for it: its poll must not say "data"
         return {"ok": True, "cancelled": 1}
 
     def _job_log(self, job: dict, **fields) -> None:
@@ -2703,6 +3059,9 @@ class App:
             elif kind == "interval":
                 finished = self.set_poll_interval(addr, params.get("seconds"))
                 ok, error = bool(finished.get("ok")), finished.get("error")
+            elif kind == "rail":
+                finished = self.set_rail_mode(addr, params.get("off"))
+                ok, error = bool(finished.get("ok")), finished.get("error")
             elif kind == "nfc":
                 finished = self.write_nfc_link(addr)
                 ok, error = bool(finished.get("ok")), finished.get("error")
@@ -2727,6 +3086,7 @@ class App:
                 " will retry at the next poll",
             )
             self._prearm(addr)                 # so that poll is armed when it comes
+            self._after_job()
             return
         with self.lock:
             job["state"] = "done" if ok else "failed"
@@ -2736,6 +3096,20 @@ class App:
         self._job_log(job, result="done" if ok else "failed", ended_at=time.time(),
                       tries=job.get("tries", 0) + 1, error=None if ok else str(error)[:200])
         self._event("ok" if ok else "fail", f"{addr:04X}", job["label"])
+        self._after_job()
+
+    def _after_job(self) -> None:
+        """The hub is free again: give back the pre-arms a long transfer took away, and
+        start the next job for a tag that polled while this one ran and is still listening
+        (Documentation/parallel-push-investigation.md, option 2) instead of making it wait
+        out another whole interval."""
+        self._rearm_pending()
+        now = time.time()
+        with self.lock:
+            recent = sorted({j["addr"] for j in self.queue if j["state"] == "pending"
+                             and now - self.tag_seen.get(j["addr"], 0.0) <= self.YIELD_WINDOW_S})
+        for addr in recent:
+            self._pump_queue(addr)
 
     def send(self, addr: int, fit: str | None = None, dither: str | None = None,
              image_path: str | None = None, staged=None) -> bool:
@@ -2835,7 +3209,12 @@ class App:
             if not self._ping_hub(key, cancel):
                 self.note(key, "# hub did not answer P - right port, hub flashed?")
                 return
-            self._prearm(addr)      # the tag only listens past its poll when the reply says so
+            # No pre-arm here (P8, power audit 2026-12-12): every push starts from the tag's
+            # poll (_pump_queue), whose reply was already flagged by the pre-arm sent when the
+            # job was queued. A Q sent now would only arm the NEXT poll, after the transfer:
+            # the tag is told "data follows" with nothing queued, holds its receiver for the
+            # whole listen window and stays in burst polling. A frame that fails re-arms
+            # (_send_frame / _send_batch), and so does a deferred job.
             caps = self.hub_capabilities(probe=True)
             step = hubhost.BATCH_FRAMES if caps.get("batch") else 1
             self.note(
@@ -2847,66 +3226,88 @@ class App:
             # see hubhost.PUSH_SETTLE_S - without it every pre-rendered push failed 4/4.
             if cancel.wait(hubhost.PUSH_SETTLE_S):
                 return
-            sent = 0
-            inter = None        # a second tag's transfer, alternating with this one
+            if not frames:
+                return
+            heavy = len(frames) > self.HEAVY_FRAMES
+            if heavy:
+                # a long transfer ties the hub up: other tags polling meanwhile would be
+                # told "data follows" and listen for nothing (re-armed when it is over)
+                self._unarm_all(keep=addr)
             # Frame one is BEGIN: the tag resets the panel on it and cannot
             # acknowledge anything for a couple of seconds. Sent alone, with the
-            # settle after it; in a batch the next seven frames land in that hole
+            # settle after it; in a batch the next frames land in that hole
             # and the whole batch fails on frame 2 (seen on hardware as BAT 2/8).
-            if frames:
-                if not self._send_frame(key, addr, frames[0], cancel):
-                    if cancel.is_set():
-                        self.note(key, f"# cancelled at frame 1/{len(frames)}")
-                    else:
-                        self.note(
-                            key,
-                            f"# gave up at frame 1/{len(frames)} "
-                            f"(last hub answer: {self.last_answer})",
-                        )
-                    return
-                sent = 1
-                cancel.wait(hubhost.BEGIN_SETTLE_S)
-                with self.lock:
-                    self.progress = f"1/{len(frames)}"
-            while sent < len(frames):
-                group = _cut_at_zend(frames[sent:sent + step])
-                if step > 1:
-                    ok = self._send_batch(key, addr, group, cancel)
+            if not self._send_frame(key, addr, frames[0], cancel):
+                if cancel.is_set():
+                    self.note(key, f"# cancelled at frame 1/{len(frames)}")
                 else:
-                    ok = True
-                    for frame in group:
-                        if not self._send_frame(key, addr, frame, cancel):
-                            ok = False
-                            break
-                if not ok:
-                    if cancel.is_set():
-                        self.note(key, f"# cancelled at frame {sent + 1}/{len(frames)}")
+                    self.note(key, f"# gave up at frame 1/{len(frames)} "
+                                   f"(last hub answer: {self.last_answer})")
+                return
+            with self.lock:
+                self.progress = f"1/{len(frames)}"
+            main = {"job": None, "addr": addr, "frames": frames, "sent": 1,
+                    "ready_at": time.monotonic() + hubhost.BEGIN_SETTLE_S}
+            sessions = [main]
+            main_ok = None
+            # Serve whichever session's wait is over; while all of them wait, let a tag
+            # that just polled join (compressed labels only, MAX_SESSIONS at a time).
+            while sessions:
+                if cancel.is_set():
+                    for other in sessions:
+                        if other is not main:
+                            self._session_fail(other["job"], "cancelled with the running transfer")
+                    self.note(key, f"# cancelled at frame {main['sent'] + 1}/{len(frames)}"
+                              if main in sessions else "# cancelled")
+                    break
+                for other in [x for x in sessions if x is not main and x["job"].get("stop")]:
+                    sessions.remove(other)
+                    with self.lock:
+                        other["job"]["state"] = "cancelled"
+                        other["job"].pop("in_session", None)
+                    self._job_log(other["job"], result="cancelled", ended_at=time.time())
+                if (step > 1 and not heavy and main in sessions
+                        and len(sessions) < self.MAX_SESSIONS):
+                    joined = self._session_admit(key, {x["addr"] for x in sessions}, cancel)
+                    if joined is not None:
+                        sessions.append(joined)
+                        continue
+                now = time.monotonic()
+                ready = [x for x in sessions if x["ready_at"] <= now]
+                if not ready:
+                    wait = min(x["ready_at"] for x in sessions) - now
+                    cancel.wait(min(wait, self.ADMIT_POLL_S)
+                                if step > 1 and not heavy and main in sessions else wait)
+                    continue
+                current = min(ready, key=lambda x: x["ready_at"])
+                before = current["sent"]
+                sent_ok, complete = self._session_step(
+                    key, current, step, cancel,
+                    window=None if current is main else self.SESSION_WINDOW_S)
+                if current is main:
+                    with self.lock:
+                        self.progress = f"{main['sent']}/{len(frames)}"
+                    if sent_ok and main["sent"] // 50 != before // 50:
+                        self.note(key, f"# frame {main['sent']}/{len(frames)}")
+                if not sent_ok:
+                    sessions.remove(current)
+                    if current is main:
+                        main_ok = False
+                        if not cancel.is_set():
+                            self.note(key, f"# gave up at frame {before + 1}/{len(frames)} "
+                                           f"(last hub answer: {self.last_answer})")
                     else:
-                        self.note(
-                            key,
-                            f"# gave up at frame {sent + 1}/{len(frames)} "
-                            f"(last hub answer: {self.last_answer})",
-                        )
-                    return
-                sent += len(group)
-                if group[-1] and group[-1][0] == hubhost.OP_ZEND:
-                    cancel.wait(hubhost.decode_settle(group[-1]))
-                with self.lock:
-                    self.progress = f"{sent}/{len(frames)}"
-                # take turns: let another tag that is listening advance by a batch
-                if inter is not None:
-                    if not self._interloper_step(key, inter, step, cancel):
-                        inter = None
-                elif sent < len(frames) - step:
-                    inter = self._interloper_start(key, addr, cancel)
-                if sent // 50 != (sent - len(group)) // 50:
-                    self.note(key, f"# frame {sent}/{len(frames)}")
-            # If the interloper is still going, finish it: abandoning it here leaves
-            # its job stuck in "running" for ever, and its tag waiting for an END
-            # that never comes.
-            while inter is not None:
-                if not self._interloper_step(key, inter, step, cancel):
-                    inter = None
+                        self._session_defer(current["job"],
+                                            f"batch not acknowledged ({self.last_answer})")
+                    continue
+                if complete:
+                    sessions.remove(current)
+                    if current is main:
+                        main_ok = True
+                    else:
+                        self._session_done(key, current["job"])
+            if main_ok is not True:
+                return
             # Done as far as the hub is concerned. The tag acknowledged END and now
             # refreshes its panel on its own (about 15 s, radio parked): nothing more
             # can be sent to it or learned from it until its next poll, so the queue

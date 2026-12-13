@@ -27,6 +27,8 @@
 #include "board.h"
 #include "shelf_config.h"
 
+#if HUB_DISPLAY       /* shelf_config.h: no panel on this hub build */
+
 /* ── low level ────────────────────────────────────────────────────────── */
 
 static void epd_cmd(uint8_t cmd)
@@ -196,6 +198,22 @@ uint8_t epd_refresh(void)
     return epd_cmd_wait(0x12, 3000, 60000);     /* display refresh */
 }
 
+/* The refresh without the wait (as on the tag): epd_refresh_begin() notes BUSY's idle level
+ * and sends 0x12, epd_busy_active() says whether the waveform is running. img_rx.c polls it
+ * from the main loop, so the hub keeps answering polls during its own ~15 s refresh. */
+static uint8_t __xdata refresh_idle;
+
+void epd_refresh_begin(void)
+{
+    refresh_idle = EPD_BUSY;
+    epd_cmd(0x12);
+}
+
+uint8_t epd_busy_active(void)
+{
+    return EPD_BUSY != refresh_idle;
+}
+
 void epd_clear(uint8_t bw_byte, uint8_t red_byte)
 {
     uint16_t i;
@@ -221,3 +239,5 @@ void epd_display(const uint8_t *bw_plane, const uint8_t *red_plane)
     epd_upload(0x13, red_plane, EPD_PLANE_BYTES);
     (void)epd_refresh();
 }
+
+#endif /* HUB_DISPLAY */

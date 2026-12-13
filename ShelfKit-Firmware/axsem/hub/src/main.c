@@ -40,6 +40,13 @@ static uint16_t __xdata prearmed[PREARM_SLOTS];
  * or the tag closes its window on cmd=00 and the push misses it. */
 static uint16_t __xdata armed_src;
 static uint8_t __xdata armed_seq;
+/* One-shot per-tag delay requests (W<addr><hh>): the next poll reply to that tag asks it to
+ * wait hh*10 s before the following poll, instead of the fleet-wide L value. The server uses
+ * it to spread tags whose check-ins have drifted together (Documentation/
+ * parallel-push-investigation.md, option 3). Every tag firmware already honours the field. */
+#define WAIT_SLOTS 32
+static uint16_t __xdata wait_addr[WAIT_SLOTS];
+static uint8_t __xdata wait_val[WAIT_SLOTS];
 
 /* The green "a tag polled" flash. NOT shelfhw_led_pulse(): that busy-waits 50 ms with
  * no host RX pump and no radio service. The UART holds one byte, so a command the host
@@ -123,6 +130,8 @@ static void log_rx(const struct sl_rx __xdata *rx)
  * One command per line, hex only, '\n' terminated ('\r' ignored):
  *   P                          -> "PONG"
  *   Q<hhhh>                    -> data is queued for tag hhhh: flag its next poll
+ *   U<hhhh>                    -> take that flag back: "OK unarm" (also when there was none)
+ *   W<hhhh><hh>                -> the next reply to tag hhhh asks it to wait hh*10 s: "OK wait"
  *   L<hh>                      -> ask every tag to wait hh*10 s before the next poll
  *   G<0|1>                     -> green activity flashes off / on: "OK led 0|1"
  *   S<addr:4><payload...><chk:2>   reliable DATA frame to node addr
@@ -256,6 +265,7 @@ static void batch_step(void)
  * Chunks may be larger than the radio's, up to IMG_SER_CHUNK bytes. "OK img" is
  * printed once the message has been handled - BEGIN resets the panel and END waits
  * for the refresh (~15 s), during which the host must stay silent. */
+#if HUB_DISPLAY
 #define IMG_SER_CHUNK   128
 static uint8_t __xdata img_buf[SM_IMG_HDR + IMG_SER_CHUNK];
 
@@ -289,11 +299,22 @@ static void cmd_img(void)
         log_puts("ERR chk\r\n");
         return;
     }
-    if (img_rx_data(img_buf, (uint8_t)(n - 1)))
+    switch (img_rx_data(img_buf, (uint8_t)(n - 1))) {
+    case IMG_RX_OK:
         log_puts("OK img\r\n");
-    else
+        break;
+    case IMG_RX_PENDING:                /* END: img_rx_poll() answers once the refresh is over */
+        break;
+    case IMG_RX_BUSY:
+        log_puts("ERR busy\r\n");
+        break;
+    default:
         log_puts("ERR cmd\r\n");
+        break;
+    }
 }
+
+#endif /* HUB_DISPLAY */
 
 static void cmd_batch(void)
 {
@@ -374,7 +395,11 @@ static void log_banner(void)
     log_hex16(SHELF_NODE_ID);
     log_puts(" net ");
     log_hex8(SHELF_NET_ID);
-    log_puts(" dump=1 batch=1 show=1 led=");
+#if HUB_DISPLAY
+    log_puts(" dump=1 batch=1 show=1 unarm=1 wait=1 bgshow=1 led=");
+#else
+    log_puts(" dump=1 batch=1 show=0 unarm=1 wait=1 bgshow=0 led=");
+#endif
     log_dec(hub_led);
     log_puts(" fw=");
     log_dec(SHELF_FW_MAJOR);
@@ -385,6 +410,49 @@ static void log_banner(void)
     log_puts("-");
     log_dec(SHELF_FW_BUILD);
     log_nl();
+}
+
+/* U<hhhh>: forget a pre-arm.  W<hhhh><hh>: a one-shot delay for that tag's next reply.
+ * Everything in XRAM: the hub's internal RAM has no room left for the overlay. */
+static int8_t __xdata uw_d[6];
+static uint8_t __xdata uw_k;
+static uint8_t __xdata uw_i;
+static uint16_t __xdata uw_who;
+
+static void cmd_unarm_wait(void)
+{
+    uint8_t want = (line[0] == 'W') ? 7 : 5;
+
+    if (line_len < want) {
+        log_puts("ERR hex\r\n");
+        return;
+    }
+    for (uw_k = 0; uw_k < (uint8_t)(want - 1); uw_k++) {
+        uw_d[uw_k] = hexval(line[1 + uw_k]);
+        if (uw_d[uw_k] < 0) {
+            log_puts("ERR hex\r\n");
+            return;
+        }
+    }
+    uw_who = (uint16_t)(((uint16_t)uw_d[0] << 12) | ((uint16_t)uw_d[1] << 8)
+                        | ((uint16_t)uw_d[2] << 4) | (uint16_t)uw_d[3]);
+    if (line[0] == 'U') {
+        for (uw_i = 0; uw_i < PREARM_SLOTS; uw_i++)
+            if (prearmed[uw_i] == uw_who)
+                prearmed[uw_i] = 0;
+        if (armed_src == uw_who)
+            armed_src = 0;              /* a retried poll is no longer answered "data" */
+        log_puts("OK unarm\r\n");
+        return;
+    }
+    for (uw_i = 0; uw_i < WAIT_SLOTS; uw_i++) {
+        if (wait_addr[uw_i] == uw_who || wait_addr[uw_i] == 0) {
+            wait_val[uw_i] = (uint8_t)((uw_d[4] << 4) | uw_d[5]);
+            wait_addr[uw_i] = wait_val[uw_i] ? uw_who : 0;
+            break;
+        }
+    }
+    log_puts(uw_i == WAIT_SLOTS ? "ERR full\r\n" : "OK wait\r\n");
 }
 
 static void host_line(void)
@@ -423,6 +491,8 @@ static void host_line(void)
                 log_puts("ERR hex\r\n");
             }
         }
+        else if (line[0] == 'U' || line[0] == 'W')
+            cmd_unarm_wait();
         else if (line[0] == 'L') {
             /* L<hh>: ask every tag to wait hh*10 s longer before its next poll */
             int8_t hi = (line_len >= 3) ? hexval(line[1]) : -1;
@@ -457,8 +527,10 @@ static void host_line(void)
             cmd_send();
         else if (line[0] == 'B')
             cmd_batch();
+#if HUB_DISPLAY
         else if (line[0] == 'D')
             cmd_img();
+#endif
         else
             log_puts("ERR cmd\r\n");
     }
@@ -521,16 +593,19 @@ static void on_rx(const struct sl_rx __xdata *rx)
     if (rx->type == SL_T_POLL) {
         uint8_t i;
 
+        static uint8_t __xdata armed, waited;   /* XRAM: no internal RAM to spare */
+
+        armed = PREARM_SLOTS;
+        waited = WAIT_SLOTS;
+
         rsp[SM_RSP_CMD] = SM_CMD_NONE;
         /* The host queued something for this tag: say so in the reply, or the tag
          * closes its receiver after a 500 ms grace and the first frame of the
          * push has to win a race it usually loses. */
         for (i = 0; i < PREARM_SLOTS; i++) {
             if (prearmed[i] == rx->src) {
-                prearmed[i] = 0;
+                armed = i;
                 rsp[SM_RSP_CMD] = SM_CMD_DATA;
-                armed_src = rx->src;
-                armed_seq = rx->seq;
                 break;
             }
         }
@@ -539,7 +614,26 @@ static void on_rx(const struct sl_rx __xdata *rx)
             rsp[SM_RSP_CMD] = SM_CMD_DATA;
         rsp[SM_RSP_RSSI] = (uint8_t)(int8_t)rx->rssi;
         rsp[SM_RSP_DELAY] = delay_hint;
-        sl_reply(rx, SL_T_POLL_RSP, rsp, SM_RSP_LEN);
+        for (i = 0; i < WAIT_SLOTS; i++) {
+            if (wait_addr[i] == rx->src) {
+                waited = i;
+                if (wait_val[i] > delay_hint)
+                    rsp[SM_RSP_DELAY] = wait_val[i];
+                break;
+            }
+        }
+        /* Consume the pre-arm and the wait only when the reply really went out (P11): a
+         * reply the radio refused left the tag without "data follows", and its retry then
+         * found the slot already empty. */
+        if (sl_reply(rx, SL_T_POLL_RSP, rsp, SM_RSP_LEN) == SL_OK) {
+            if (armed < PREARM_SLOTS) {
+                prearmed[armed] = 0;
+                armed_src = rx->src;
+                armed_seq = rx->seq;
+            }
+            if (waited < WAIT_SLOTS)
+                wait_addr[waited] = 0;
+        }
         /* Which flag the tag was told: cmd=01 means "data follows, keep the
          * receiver open", 00 means "nothing queued, close after the grace". It
          * decides the whole push, so make it visible. */
@@ -594,6 +688,9 @@ void main(void)
         host_poll();
         if (blk_active)
             batch_step();
+#if HUB_DISPLAY
+        img_rx_poll();
+#endif
         if (led_lit && (uint16_t)((uint16_t)wtimer0_curtime() - led_t0)
                        >= SHELFHW_MS_TO_TICKS(SHELFHW_LED_PULSE_MS)) {
             shelfhw_led(SHELFHW_LED_GREEN, 0);

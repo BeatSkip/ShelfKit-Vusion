@@ -39,3 +39,6 @@ dump.hex
 .playwright-mcp/
 .serena/
 Resources/new-style.png
+
+# Virtual environment made by start.sh / start.cmd
+.venv/

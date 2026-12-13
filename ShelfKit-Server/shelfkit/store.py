@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 MAX_EVENTS = 5000      # keep the newest N; the Logs screen never shows more
 MAX_BITMAPS = 64       # content store ceiling (each row ~15 KB of blobs)
 
@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS tags (
     poll_s      INTEGER,               -- idle check-in interval the tag acknowledged (SM_OP_SET_POLL)
     nfc_url     TEXT,                  -- the link its NFC chip holds, as read back after writing it
     nfc_at      REAL,
+    rail_off    INTEGER,               -- power mode the tag acknowledged (SM_OP_SET_RAIL): 1 = battery saver
     created_at  REAL NOT NULL
 );
 
@@ -172,6 +173,8 @@ class Store:
                 added.append("poll_s INTEGER")
             if version <= 7:
                 added += ["nfc_url TEXT", "nfc_at REAL"]
+            if version <= 9:
+                added.append("rail_off INTEGER")
             for column in added:
                 if column.split()[0] not in have:
                     self._db.execute(f"ALTER TABLE tags ADD COLUMN {column}")
@@ -325,9 +328,9 @@ class Store:
 
     def update_tag(self, hex_id: str, **fields) -> dict | None:
         """Set editable tag fields: alias, notes, grid_row, grid_col, battery, last_status, poll_s,
-        nfc_url, nfc_at."""
+        nfc_url, nfc_at, rail_off."""
         allowed = {"alias", "notes", "grid_row", "grid_col", "battery", "last_status", "poll_s",
-                   "nfc_url", "nfc_at"}
+                   "nfc_url", "nfc_at", "rail_off"}
         sets = {k: v for k, v in fields.items() if k in allowed}
         with self._lock:
             self._ensure_tag(hex_id, time.time())

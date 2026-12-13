@@ -17,6 +17,7 @@
 #include "flash.h"
 #include "shelf_config.h"
 #include "shelf_id.h"
+#include "rail.h"
 #include "shelfhw.h"
 #include "shelfid.h"
 #include "shelflink.h"
@@ -172,8 +173,13 @@ uint8_t shelf_id_factory_reset(void) __reentrant
 /* ── configuration record (see shelf_id.h) ──────────────────────────────── */
 
 #define CFG_BYTES   10
+#define CFG_RAIL_OFF    0x01        /* rec[7] bit 0: battery saver (SM_OP_SET_RAIL) */
 static uint16_t __xdata cfg_poll_s = SHELF_POLL_IDLE_S;
 static uint16_t __xdata cfg_crc;
+uint8_t __xdata shelf_rail_off;     /* rail.h; 0 until a record says otherwise */
+/* what cfg_store() writes: file scope, the tag has no internal RAM for parameters */
+static uint16_t __xdata st_poll;
+static uint8_t __xdata st_flags;
 
 /* rec[] holds a record: 1 = it is a valid one, and then cfg_crc is its interval */
 static uint8_t cfg_parse(void) __reentrant
@@ -194,12 +200,45 @@ void shelf_cfg_boot(void) __reentrant
     extflash_release_powerdown();
     delay(2000);
     extflash_read(OTA_RESERVED_ADDR, rec, CFG_BYTES);
-    if (cfg_parse())
+    if (cfg_parse()) {
         cfg_poll_s = cfg_crc;
+        /* before the power-down below: in battery-saver mode that already cuts the rail */
+        shelf_rail_off = (uint8_t)(rec[7] & CFG_RAIL_OFF);
+    }
     extflash_power_down();
     log_puts("poll every ");
     log_dec(cfg_poll_s);
-    log_puts(" s\r\n");
+    log_puts(shelf_rail_off ? " s, rail off\r\n" : " s\r\n");
+}
+
+/* Write st_poll / st_flags as the record, read it back. 1 = on flash and verified. */
+static uint8_t cfg_store(void)
+{
+    uint8_t ok;
+
+    extflash_power_up();
+    spi_init();
+    extflash_release_powerdown();
+    rec[0] = 'S';
+    rec[1] = 'K';
+    rec[2] = 'C';
+    rec[3] = 'F';
+    rec[4] = 1;
+    rec[5] = (uint8_t)st_poll;
+    rec[6] = (uint8_t)(st_poll >> 8);
+    rec[7] = st_flags;
+    cfg_crc = ota_crc16(rec, 8, OTA_CRC_INIT);
+    rec[8] = (uint8_t)cfg_crc;
+    rec[9] = (uint8_t)(cfg_crc >> 8);
+    ok = extflash_erase(OTA_RESERVED_ADDR, (uint16_t)OTA_SECTOR)
+         && extflash_write(OTA_RESERVED_ADDR, rec, CFG_BYTES);
+    if (ok) {
+        /* as with the id: only what reads back is what the tag runs with */
+        extflash_read(OTA_RESERVED_ADDR, rec, CFG_BYTES);
+        ok = (uint8_t)(cfg_parse() && cfg_crc == st_poll && rec[7] == st_flags);
+    }
+    extflash_power_down();
+    return ok;
 }
 
 uint16_t shelf_cfg_poll_s(void)
@@ -216,31 +255,24 @@ uint8_t shelf_cfg_set_poll(uint16_t seconds) __reentrant
     if (seconds == cfg_poll_s)
         return 1;                   /* a repeat: no reason to wear the sector */
 
-    extflash_power_up();
-    spi_init();
-    extflash_release_powerdown();
-    rec[0] = 'S';
-    rec[1] = 'K';
-    rec[2] = 'C';
-    rec[3] = 'F';
-    rec[4] = 1;
-    rec[5] = (uint8_t)seconds;
-    rec[6] = (uint8_t)(seconds >> 8);
-    rec[7] = 0;
-    cfg_crc = ota_crc16(rec, 8, OTA_CRC_INIT);
-    rec[8] = (uint8_t)cfg_crc;
-    rec[9] = (uint8_t)(cfg_crc >> 8);
-    ok = extflash_erase(OTA_RESERVED_ADDR, (uint16_t)OTA_SECTOR)
-         && extflash_write(OTA_RESERVED_ADDR, rec, CFG_BYTES);
-    if (ok) {
-        /* as with the id: only what reads back is what the tag runs with */
-        extflash_read(OTA_RESERVED_ADDR, rec, CFG_BYTES);
-        ok = (uint8_t)(cfg_parse() && cfg_crc == seconds);
-    }
-    extflash_power_down();
+    st_poll = seconds;
+    st_flags = shelf_rail_off ? CFG_RAIL_OFF : 0;
+    ok = cfg_store();
     if (ok)
         cfg_poll_s = seconds;
     return ok;
+}
+
+uint8_t shelf_cfg_set_rail(uint8_t off)
+{
+    off = off ? 1 : 0;
+    if (off == shelf_rail_off)
+        return 1;                   /* already so: no write, no restart */
+    st_poll = cfg_poll_s;
+    st_flags = off ? CFG_RAIL_OFF : 0;
+    if (!cfg_store())
+        return 0;
+    return 2;                       /* stored: the caller restarts the tag into the new mode */
 }
 
 uint8_t shelf_id_assign(uint16_t node_id) __reentrant

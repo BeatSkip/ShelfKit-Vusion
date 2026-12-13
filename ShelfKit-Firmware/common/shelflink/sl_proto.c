@@ -1,6 +1,11 @@
 #include "sl_proto.h"
 
+/* Duplicate filter: the last sequence number of this many senders. A tag only ever hears
+ * the hub, so 8 is plenty there; the hub hears the whole fleet and sets 32 in its project
+ * (more evicts less often, so a retried frame is not taken for a new one). */
+#ifndef SL_PEERS
 #define SL_PEERS 8
+#endif
 
 static struct {
     uint16_t src;

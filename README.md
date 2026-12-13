@@ -188,6 +188,17 @@ Three more label families have buildable skeletons, not working firmware yet: [t
 
 ### 2. The server
 
+The quickest way is the start script in the repo root. On first run it creates a `.venv`,
+installs the requirements into it (again whenever `requirements.txt` changes), then starts the
+server. Arguments are passed through:
+
+```
+start.cmd hub=COM4                 # Windows
+./start.sh hub=/dev/ttyUSB0        # Linux / Raspberry Pi
+```
+
+Or by hand:
+
 ```
 pip install -r ShelfKit-Server/requirements.txt        # pyserial, pillow
 python ShelfKit-Server/shelfkit-server.py hub=COM4

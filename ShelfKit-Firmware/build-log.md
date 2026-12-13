@@ -57,3 +57,11 @@ Appended by `Tooling/build-all.py`. `dirty` = the build had uncommitted changes,
 | 2026-11-14 22:56 | 1.1.0 | 52 | 9b991fb dirty | Vusion 18314256b377a2f9 (106530 B); Vusion-Hub 2c7c2db30bf47f1c (72206 B); Bootloader 997284f942e9d56c (25027 B) |
 | 2026-11-15 01:16 | 1.1.0 | 53 | 9b991fb dirty | Vusion 86a7a0521beb4654 (106530 B); Vusion-Hub ac377c368e58c4fc (72206 B); Bootloader 4e3bbc81f548f490 (25027 B) |
 | 2026-11-15 23:19 | 1.1.0 | 54 | 832c046 dirty | Vusion 3c360859856b3d5b (106654 B); Vusion-Hub faeb326688e5564c (72206 B); Bootloader b7334e404aae7c6a (25027 B) |
+| 2026-11-22 21:41 | 1.1.0 | 55 | 81a1ecf dirty | axsem/label 6b45666649dd0c97 (106654 B); axsem/hub aa9c78a7abcbae7a (72693 B); axsem/bootloader 4e3bbc81f548f490 (25027 B) |
+| 2026-12-13 21:26 | 1.1.0 | 56 | 19145a4 dirty | axsem/label 20e9a7b2d33d4174 (106769 B); axsem/hub bb1a36379455964c (72744 B); axsem/bootloader b7334e404aae7c6a (25027 B); power fixes P1a P1b P2 P4 P10 (+ server P8), compare-56 A |
+| 2026-12-13 21:26 | 1.1.0 | 57 | 19145a4 dirty | axsem/label f9511a839e7bc295 (106769 B); compare-56 B-short-preamble: SHELF_PREAMBLE_BITS=64 |
+| 2026-12-13 21:26 | 1.1.0 | 58 | 19145a4 dirty | axsem/label fed252e197fe4286 (104999 B); compare-56 C-rail-off: SHELF_NFC_POLL=0 SHELF_NFC_RAIL_HOLD=0 |
+| 2026-12-13 21:51 | 1.1.0 | 59 | 19145a4 dirty | axsem/label a9a676e55d239e0e (106769 B); axsem/bootloader 997284f942e9d56c (25027 B); hub left out by mistake, superseded by 61 |
+| 2026-12-13 21:51 | 1.1.0 | 60 | 19145a4 dirty | axsem/label 3eab9bba421ac7ca (106769 B); axsem/bootloader b7334e404aae7c6a (25027 B); accidental rebuild, superseded by 61 |
+| 2026-12-13 21:51 | 1.1.0 | 61 | 19145a4 dirty | axsem/label 6fd8341be4b39148 (106769 B); axsem/hub ab3fe30816773910 (75439 B); axsem/bootloader 3a48e92c86b855c6 (25027 B); parallel-push phase 2 hub: U/W commands, 32 peers, background panel refresh |
+| 2026-12-13 22:47 | 1.1.0 | 62 | 19145a4 dirty | axsem/label 1fb33c6f7137a1ee (108231 B); axsem/hub 44b60c0eef3233d7 (69313 B); axsem/bootloader 3a48e92c86b855c6 (25027 B); tag: run-time power mode (SM_OP_SET_RAIL, NFC tap / battery saver); hub: HUB_DISPLAY 0 (panel off, show=0) |

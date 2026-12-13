@@ -95,6 +95,23 @@ BATCH_FRAMES = 16
 # only then settling into receive. Rendering used to provide ~80 ms of slack by
 # accident. This is that slack, on purpose - far inside the tag's listening window.
 PUSH_SETTLE_S = 0.08
+
+# ── air time (EU 868.0-868.6 MHz: 1 % duty cycle, 36 s of transmission per hour) ──
+# config.c: 100 kchip/s, rate-1/2 FEC over every bit (preamble included), 112-bit preamble,
+# 32-bit sync. A frame adds a length byte, the 3-byte address, the 5-byte ShelfLink header
+# and the CRC-16 to its payload. An estimate: the PA ramp and the turnarounds are not in it.
+AIR_CHIP_RATE = 100_000
+AIR_PREAMBLE_BITS = 112
+AIR_SYNC_BITS = 32
+AIR_FRAME_OVERHEAD = 11
+POLL_RSP_LEN = 3            # SM_RSP_LEN
+DUTY_BUDGET_S = 36.0        # per rolling hour
+
+
+def air_s(payload_len: int) -> float:
+    """Estimated seconds on air for one hub frame carrying payload_len bytes."""
+    bits = AIR_PREAMBLE_BITS + AIR_SYNC_BITS + 8 * (AIR_FRAME_OVERHEAD + payload_len)
+    return 2 * bits / AIR_CHIP_RATE
 BATCH_RETRY_S = 0.3     # pause between batch retries: the tag's window is short
 
 
@@ -263,7 +280,9 @@ class Hub:
                 time.sleep(decode_settle(msg))
             if progress and i % 50 == 0:
                 progress(i, len(msgs))
-        time.sleep(END_SETTLE_S)
+        # No END_SETTLE_S wait any more: the tag acknowledged END and refreshes on its own
+        # with its radio parked, so the hub is free for the next tag at once (the web
+        # server never waited either).
         return True
 
 

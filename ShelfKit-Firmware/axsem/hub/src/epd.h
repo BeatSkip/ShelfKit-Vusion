@@ -82,6 +82,9 @@ void epd_upload(uint8_t cmd, const uint8_t *plane, uint16_t len);
 #define EPD_BUSY_DONE       1   /* BUSY pulsed and came back: command ran  */
 #define EPD_BUSY_TIMEOUT    2   /* still busy when the wait ran out         */
 
+void epd_refresh_begin(void);
+uint8_t epd_busy_active(void);
+
 /* Start a screen refresh (IL0373 0x12) and wait for BUSY to clear. Returns an
  * EPD_BUSY_* code; only EPD_BUSY_DONE means the image is on the glass. */
 uint8_t epd_refresh(void);

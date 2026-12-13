@@ -7,8 +7,9 @@ long-lived poll connection per browser tab. The API is small and boring:
     GET  /app.js /style.css    its assets
     GET  /api/state            everything the UI needs to draw itself
     GET  /api/flash            the flash status and log, plus the .hex files in Release/
-    POST /api/flash            {"method": "debugger"|"serial", "path": "...hex", "pane": "tag",
-                               "allow_partial": false}  start flashing (one at a time)
+    POST /api/flash            {"method": "debugger"|"serial", "path": "...hex", "port": "COM5",
+                               "allow_partial": false}  start flashing (one at a time); "port"
+                               is any serial port ("pane": "tag" still works)
     POST /api/flash/cancel     stop it (the chip may be left half-programmed)
     GET  /api/voltage?tag=0100&since=<unix>&until=<unix>   a tag's voltage readings and drain
     GET  /api/events?tag=0100&limit=2000   one tag's own event log, oldest first
@@ -40,6 +41,7 @@ long-lived poll connection per browser tab. The API is small and boring:
     POST /api/pane/<key>/toggle    {"line": "dtr"}
     POST /api/pane/<key>/remove    close it, forget its port and GPIO pins (kept across restarts)
     POST /api/pane/<key>/add       {"port": "/dev/serial0", "baud": 115200} add it there and open
+    POST /api/pane/<key>/port      {"port": "COM5", "baud": 115200} move a listed pane to that port
     POST /api/pane/<key>/reset     one 100 ms RTS pulse
     POST /api/pane/<key>/send      {"text": "P", "hex": false, "eol": "lf"|"cr"|"crlf"|"none"}
                                    debug: write those bytes to the port, echoed in the log
@@ -51,6 +53,7 @@ long-lived poll connection per browser tab. The API is small and boring:
     POST /api/tags/<hex>/forget    delete the server's record of one tag
     POST /api/tags/<hex>/wipe      wipe the tag's flash and reset it into a new id
     POST /api/tags/<hex>/interval  {"seconds": 300}  idle check-in interval, stored on the tag
+    POST /api/tags/<hex>/rail      {"mode": "hold"|"off"}  power mode: NFC tap or battery saver
     POST /api/tags/<hex>/nfc       {}  queue writing <phone address>/tag/<ID> to the tag's NFC chip
     POST /api/tags/<hex>/service   draw this tag's service label and push it
     POST /api/tags/<hex>/read      {"start": 0, "length": 12288} SPI flash read-back
@@ -285,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["api", "flash"]:
                 result = self.app.flash.start(
                     str(body.get("method") or ""), str(body.get("path") or ""),
-                    body.get("pane"), bool(body.get("allow_partial")))
+                    body.get("pane"), bool(body.get("allow_partial")), body.get("port"))
                 status = HTTPStatus.OK if result["ok"] else HTTPStatus.CONFLICT
                 return self._json({**result, "state": self.app.state()}, status)
             if parts == ["api", "flash", "cancel"]:
@@ -387,6 +390,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(f"bad tag id {parts[2]}")
                 result = self.app.queue_poll_interval(addr, body.get("seconds"))
                 return self._json({"result": result, "state": self.app.state()})
+            if len(parts) == 4 and parts[1] == "tags" and parts[3] == "rail":
+                try:
+                    addr = int(parts[2], 16)
+                except ValueError:
+                    return self._error(f"bad tag id {parts[2]}")
+                result = self.app.queue_rail_mode(addr, body.get("mode"))
+                return self._json({"result": result, "state": self.app.state()})
             if len(parts) == 4 and parts[1] == "tags" and parts[3] == "nfc":
                 try:
                     addr = int(parts[2], 16)
@@ -433,9 +443,13 @@ class Handler(BaseHTTPRequestHandler):
             self.app.open_pane(key, body.get("port"), body.get("baud"))
         elif action == "close":
             self.app.close_pane(key)
-        elif action in ("remove", "add"):
-            result = (self.app.remove_pane(key) if action == "remove"
-                      else self.app.add_pane(key, body.get("port"), body.get("baud")))
+        elif action in ("remove", "add", "port"):
+            if action == "remove":
+                result = self.app.remove_pane(key)
+            elif action == "add":
+                result = self.app.add_pane(key, body.get("port"), body.get("baud"))
+            else:
+                result = self.app.change_port(key, body.get("port"), body.get("baud"))
             return self._json({**result, "state": self.app.state()},
                               HTTPStatus.OK if result["ok"] else HTTPStatus.CONFLICT)
         elif action == "clear":

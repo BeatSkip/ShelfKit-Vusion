@@ -66,6 +66,13 @@ void shelfhw_nfc_arm(void)
     IE |= 0x04;                     /* IE.2 = External 1 interrupt */
 }
 
+void shelfhw_nfc_disarm(void)
+{
+    IE &= (uint8_t)~0x04;           /* IE.2 off */
+    nfc_armed = 0;                  /* so the idle path no longer watches PB3 either */
+    nfc_event = 0;
+}
+
 uint8_t shelfhw_nfc_extirq(void)
 {
     return EXTIRQ;                  /* what the mode write actually left behind */
@@ -228,7 +235,13 @@ void shelfhw_log_boot_done(void) {}
  * showed up as "ERR cmd" / "ERR len" on a healthy hub. */
 /* Must stay a power of two (the ring uses a mask). One 'B' line for 16 frames is
  * ~939 chars, so 2048 holds a whole line plus a partial one. */
+/* P10: a tag never reads host commands (host_rx_getc() is hub-only), so its shelf_config.h
+ * shrinks this to a token size and gets 2 KB of XRAM back. */
+#ifdef SHELFHW_HOST_RX_RING
+#define HOST_RX_RING    SHELFHW_HOST_RX_RING
+#else
 #define HOST_RX_RING    2048u
+#endif
 static uint8_t __xdata host_rx_buf[HOST_RX_RING];
 static uint16_t __xdata host_rx_head;
 static uint16_t __xdata host_rx_tail;
@@ -384,11 +397,27 @@ static void log_uart_start(void)
 }
 #endif
 
-/* Let the FRC's calibration loop against the 32 kHz crystal settle: 128 calibration
+/* P2 (power audit 2026-12-12): Sleep resets the FRC tuning, and settling it from scratch
+ * takes 128 calibration updates (~125 ms in Standby) on EVERY wake - three wakes per 300 s
+ * poll, and ~75 back-to-back wakes during a panel refresh. 1 = remember the tuning the last
+ * calibration reached and write it back after a wake, so only a short top-up of
+ * SHELF_FRC_RESUME_UPDATES updates is needed (the calibration keeps tracking while awake).
+ * 0 = the old full 128-update calibration after every wake. */
+#ifndef SHELF_FRC_FAST_RESUME
+#define SHELF_FRC_FAST_RESUME   1
+#endif
+#ifndef SHELF_FRC_RESUME_UPDATES
+#define SHELF_FRC_RESUME_UPDATES 8
+#endif
+#if SHELF_FRC_FAST_RESUME
+static uint16_t __xdata frc_saved;  /* 0 = no calibration finished yet */
+#endif
+
+/* Let the FRC's calibration loop against the 32 kHz crystal settle: `updates` calibration
  * updates, idling in Standby between them (the clock-management interrupt wakes it). */
-static void frc_calibrate(void)
+static void frc_calibrate(uint8_t updates)
 {
-    uint8_t i = 128;
+    uint8_t i = updates;
 
     OSCCALIB = 0x01;
     IE_5 = 1;
@@ -399,6 +428,9 @@ static void frc_calibrate(void)
     } while (--i);
     IE_5 = 0;
     OSCCALIB = 0x00;
+#if SHELF_FRC_FAST_RESUME
+    frc_saved = FRCOSCFREQ;
+#endif
 }
 
 #if SHELF_MCU_SLEEP
@@ -430,7 +462,13 @@ static void shelfhw_resume_clocks(void)
     OSCFORCERUN |= 0x08;
     FRCOSCCONFIG = (6 << 3) | CLKSRC_LPXOSC;
     wtimer1_setclksrc(CLKSRC_FRCOSC, 7);
-    frc_calibrate();
+#if SHELF_FRC_FAST_RESUME
+    if (frc_saved) {
+        FRCOSCFREQ = frc_saved;     /* start from where the last calibration ended */
+        frc_calibrate(SHELF_FRC_RESUME_UPDATES);
+    } else
+#endif
+        frc_calibrate(128);
     LPOSCCONFIG = 0x09;
     /* PCON.WAKEUP is set, so this is libmf's wake path: it keeps wake-up timer 0's queue,
      * re-enables both timer interrupts in WTIRQEN and re-reads timer 1's counter */
@@ -511,7 +549,7 @@ void shelfhw_init(void)
 #endif
     FRCOSCCONFIG = (6 << 3) | CLKSRC_LPXOSC;
     WTCFGB = (1 << 3) | CLKSRC_LPXOSC;
-    frc_calibrate();
+    frc_calibrate(128);
 
     /* Wake-up timers as the radio engine expects them */
     LPOSCCONFIG = 0x09;
