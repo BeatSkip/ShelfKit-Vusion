@@ -26,6 +26,7 @@ DEFAULTS = {
     "axsdb_path": "",         # axsdb.exe, or its folder; empty = look for it
     "show_tag_port": True,    # the optional tag debug serial pane on the Hub screen
     "hub_led": True,          # the hub's green flash per tag check-in (sent as G0/G1)
+    "hub_radio": 0,           # the hub's radio profile (hubhost.RADIO_PROFILES, sent as F<hh>)
     "public_url": "",         # where phones reach the tag pages (a reverse proxy); "" = here
     "inspector_order": [],    # the tag inspector's sections, top to bottom; [] = page order
     "shelf_names": {},        # {"<shelf number>": "name"}: the groups on the shelf wall
@@ -39,6 +40,7 @@ RANGES = {
     "silent_after_s": (120, 14400),
     "forget_after_s": (300, 86400),
     "low_battery_v": (2.0, 3.2),
+    "hub_radio": (0, 6),
 }
 BOOLS = ("show_tag_port", "hub_led")
 STRINGS = {"axsdb_path": 400}      # name -> longest value

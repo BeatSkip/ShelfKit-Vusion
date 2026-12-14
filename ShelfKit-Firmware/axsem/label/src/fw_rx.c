@@ -31,6 +31,7 @@
 #include "shelfmsg.h"
 #include "shelfota.h"
 #include "spi.h"
+#include "shelf_config.h"
 
 #define FW_TIMEOUT_TICKS   (10u * SHELFHW_TICKS_PER_S)
 
@@ -41,6 +42,23 @@ static uint16_t __xdata crc_calc;
 static uint16_t __xdata crc_want;
 static uint16_t __xdata last_rx;
 static uint16_t __xdata id;
+
+/* ── multicast update (SM_OP_MC_*, see shelfmsg.h) ─────────────────────────
+ * 0 = none, 1 = joined (area erased, waiting for the start), 2 = listening on the group
+ * address, 3 = collected (waiting for STATUS / repair chunks / END). */
+static uint8_t __xdata mc;
+static uint8_t __xdata mc_group;
+static uint8_t __xdata mc_win_s;
+static uint8_t __xdata mc_csize;
+static uint16_t __xdata mc_chunks;
+static uint16_t __xdata mc_own;         /* own node id, while the group address is in use */
+static uint16_t __xdata mc_left_ds;     /* what is left of the wait, in 0.1 s */
+static uint16_t __xdata mc_k;
+static uint8_t __xdata mc_report;       /* 1 = a MISS report is due, 2 = in flight */
+static uint8_t __xdata mc_rfail;
+static uint8_t __xdata mc_map[(SM_MC_MAX_CHUNKS + 7) / 8];  /* 1 = chunk is in flash */
+static uint8_t __xdata mc_frame[4 + (SM_MC_MAX_CHUNKS + 7) / 8];
+static struct wtimer_desc __xdata mc_timer;
 
 /* flash read-back state: address, how much is left, 0 = idle, 1 = ready to send,
  * 2 = a frame is in flight, 3 = give up after repeated failures */
@@ -93,8 +111,184 @@ static uint8_t __xdata header[OTA_HDR_BYTES];
 static uint16_t __xdata off;
 static uint8_t __xdata n;
 
+/* Power the flash and erase the header sector, then every sector `total` bytes need.
+ * 1 = done; on 0 the flash is left powered, the caller's abort powers it down. */
+static uint8_t erase_area(void)
+{
+    extflash_power_up();
+    spi_init();
+    extflash_release_powerdown();
+    /* the old update (if any) goes first: from here on there is no magic, so a
+     * crash mid-transfer can never make the bootloader flash half an image */
+    if (!extflash_erase(OTA_HDR_ADDR, (uint16_t)OTA_SECTOR))
+        return 0;
+    sectors = ota_sectors_for(total);
+    for (sector_i = 0; sector_i < sectors; sector_i++)
+        if (!extflash_erase(OTA_IMAGE_ADDR + (uint32_t)sector_i * OTA_SECTOR, (uint16_t)OTA_SECTOR))
+            return 0;
+    return 1;
+}
+
+static uint16_t __xdata mc_ds;
+
+static void mc_arm(void)
+{
+    /* one wake-up-timer arm reaches ~100 s, so a longer wait is taken in steps */
+    mc_ds = (mc_left_ds > 1000u) ? 1000u : mc_left_ds;
+    if (!mc_ds)
+        mc_ds = 1;
+    mc_left_ds -= mc_ds;
+    wtimer0_remove(&mc_timer);
+    mc_timer.time = (uint32_t)mc_ds * SHELFHW_TICKS_PER_S / 10u;
+    if (!mc_timer.time)
+        mc_timer.time = 1;
+    wtimer0_addrelative(&mc_timer);
+}
+
+/* Listening is over (DONE, or the window ran out): own address back, radio parked. */
+static void mc_stop(void)
+{
+    wtimer0_remove(&mc_timer);
+    sl_set_local(mc_own, SHELF_NET_ID);
+    extflash_power_down();
+    mc = 3;
+    tag_mc_radio(0);
+    sectors = 0;
+    for (mc_k = 0; mc_k < mc_chunks; mc_k++)
+        if (mc_map[mc_k >> 3] & (uint8_t)(1u << (mc_k & 7)))
+            sectors++;
+    log_puts("mc done ");
+    log_dec(sectors);
+    log_puts("/");
+    log_dec(mc_chunks);
+    log_nl();
+}
+
+/* Drop any multicast in progress (a unicast BEGIN, a new JOIN, a bad image). */
+static void mc_cancel(void)
+{
+    wtimer0_remove(&mc_timer);
+    if (mc == 2) {
+        sl_set_local(mc_own, SHELF_NET_ID);
+        tag_mc_radio(0);
+    }
+    mc = 0;
+    mc_report = 0;
+}
+
+static void mc_timer_cb(struct wtimer_desc __xdata *desc)
+{
+    (void)desc;
+    if (mc_left_ds) {
+        mc_arm();
+        return;
+    }
+    if (mc == 1) {
+        if (sl_busy()) {            /* a poll is in flight: start just after it */
+            mc_left_ds = 2;
+            mc_arm();
+            return;
+        }
+        mc_own = sl_local();
+        extflash_power_up();
+        spi_init();
+        extflash_release_powerdown();
+        tag_mc_radio(1);
+        sl_set_local(SM_MC_ADDR(mc_group), SHELF_NET_ID);
+        mc = 2;
+        mc_left_ds = (uint16_t)mc_win_s * 10u;
+        mc_arm();
+        log_puts("mc listen\r\n");
+    } else if (mc == 2) {
+        mc_stop();
+    }
+}
+
+static void on_join(void)
+{
+    mc_cancel();
+    active = 0;
+    mc_group = msg[1];
+    mc_left_ds = (uint16_t)msg[2] | ((uint16_t)msg[3] << 8);
+    mc_win_s = msg[4];
+    total = (uint16_t)msg[5] | ((uint16_t)msg[6] << 8);
+    crc_want = (uint16_t)msg[7] | ((uint16_t)msg[8] << 8);
+    mc_csize = msg[9];
+    if (total < 4 || total > OTA_MAX_IMAGE || mc_csize < 64
+        || mc_csize > SL_MAX_PAYLOAD - SL_W_HDR - SM_FW_HDR || !mc_win_s) {
+        log_puts("mc bad join\r\n");
+        return;
+    }
+    mc_chunks = (uint16_t)((total + mc_csize - 1u) / mc_csize);
+    if (mc_chunks > SM_MC_MAX_CHUNKS) {
+        log_puts("mc bad join\r\n");
+        return;
+    }
+    if (!erase_area()) {
+        log_puts("fw erase FAILED, flash busy\r\n");
+        extflash_power_down();
+        return;
+    }
+    extflash_power_down();
+    for (mc_k = 0; mc_k < sizeof(mc_map); mc_k++)
+        mc_map[mc_k] = 0;
+    mc = 1;
+    mc_timer.handler = mc_timer_cb;
+    log_puts("mc join g=");
+    log_hex8(mc_group);
+    log_puts(" in ");
+    log_dec(mc_left_ds);
+    log_puts(" ds len=");
+    log_dec(total);
+    log_nl();
+    mc_arm();
+}
+
+/* A chunk while a multicast image is being collected or repaired: written where its offset
+ * says, once. */
+static void mc_chunk(void)
+{
+    if (off % mc_csize)
+        return;
+    mc_k = off / mc_csize;
+    if (mc_k >= mc_chunks || (mc_map[mc_k >> 3] & (uint8_t)(1u << (mc_k & 7)))
+        || (uint16_t)(off + n) > total)
+        return;
+    if (mc == 3 && !active)
+        return;                     /* repair chunks come after STATUS, which powers the flash */
+    if (!extflash_write(OTA_IMAGE_ADDR + off, msg + SM_FW_HDR, n)) {
+        log_puts("fw write FAILED, flash busy\r\n");
+        return;
+    }
+    mc_map[mc_k >> 3] |= (uint8_t)(1u << (mc_k & 7));
+}
+
+/* END after a multicast: every chunk there, and the CRC over the whole image in flash. */
+static uint8_t mc_verify(void)
+{
+    for (mc_k = 0; mc_k < mc_chunks; mc_k++)
+        if (!(mc_map[mc_k >> 3] & (uint8_t)(1u << (mc_k & 7)))) {
+            log_puts("mc end, chunks missing\r\n");
+            return 0;
+        }
+    extflash_power_up();
+    spi_init();
+    extflash_release_powerdown();
+    crc_calc = OTA_CRC_INIT;
+    for (off = 0; off < total; off = (uint16_t)(off + n)) {
+        n = (uint8_t)((total - off > 64u) ? 64u : (total - off));
+        extflash_read(OTA_IMAGE_ADDR + off, mc_frame, n);
+        crc_calc = ota_crc16(mc_frame, n, crc_calc);
+    }
+    mc = 0;
+    active = 1;
+    got = total;                    /* on_end checks the CRC and writes the header */
+    return 1;
+}
+
 static void on_begin(void)
 {
+    mc_cancel();
 
     total = (uint16_t)msg[1] | ((uint16_t)msg[2] << 8);
     crc_want = (uint16_t)msg[3] | ((uint16_t)msg[4] << 8);
@@ -111,22 +305,11 @@ static void on_begin(void)
     log_hex16(crc_want);
     log_nl();
 
-    spi_init();
-    extflash_release_powerdown();
-    /* the old update (if any) goes first: from here on there is no magic, so a
-     * crash mid-transfer can never make the bootloader flash half an image */
-    if (!extflash_erase(OTA_HDR_ADDR, (uint16_t)OTA_SECTOR)) {
+    if (!erase_area()) {
         log_puts("fw erase FAILED, flash busy\r\n");
         abort_transfer();
         return;
     }
-    sectors = ota_sectors_for(total);
-    for (sector_i = 0; sector_i < sectors; sector_i++)
-        if (!extflash_erase(OTA_IMAGE_ADDR + (uint32_t)sector_i * OTA_SECTOR, (uint16_t)OTA_SECTOR)) {
-            log_puts("fw erase FAILED, flash busy\r\n");
-            abort_transfer();
-            return;
-        }
 
     crc_calc = OTA_CRC_INIT;
     got = 0;
@@ -138,7 +321,13 @@ static void on_chunk(void)
     off = (uint16_t)msg[1] | ((uint16_t)msg[2] << 8);
     n = (uint8_t)(msg_len - SM_FW_HDR);
 
-    if (!active || n == 0)
+    if (n == 0)
+        return;
+    if (mc >= 2) {
+        mc_chunk();
+        return;
+    }
+    if (!active)
         return;
     if (off != got || (uint16_t)(got + n) > total) {
         /* a repeat of an earlier chunk (lost ACK) or a gap: the CRC at END
@@ -156,6 +345,8 @@ static void on_chunk(void)
 
 static void on_end(void)
 {
+    if (mc >= 2 && !mc_verify())
+        return;                     /* the server asks for STATUS again and repairs */
     if (!active) {
         log_puts("fw end, not active\r\n");
         return;
@@ -284,6 +475,39 @@ uint8_t fw_rx_data(const uint8_t __xdata *payload, uint8_t len)
             cpu_reset();
         }
         break;
+    case SM_OP_SET_RADIO:
+        if (len < 2)
+            return 1;
+        nfc_len = shelf_cfg_set_radio(msg[1]);
+        log_puts(nfc_len == 0 ? "radio set FAILED " : "radio set ");
+        log_dec(msg[1]);
+        log_nl();
+        if (nfc_len == 2) {
+            for (nfc_len = 0; nfc_len < 50; nfc_len++)
+                delay(1000);        /* let the ACK go out first, as for SM_OP_SET_RAIL */
+            cpu_reset();
+        }
+        break;
+    case SM_OP_MC_JOIN:
+        if (len < SM_MC_JOIN_LEN)
+            return 1;
+        on_join();
+        break;
+    case SM_OP_MC_DONE:
+        if (mc == 2)
+            mc_stop();
+        break;
+    case SM_OP_MC_STATUS:
+        if (mc == 3) {
+            /* repair chunks follow: keep the flash up and the receiver on until they stop */
+            extflash_power_up();
+            spi_init();
+            extflash_release_powerdown();
+            active = 1;
+        }
+        mc_report = 1;
+        mc_rfail = 0;
+        break;
     case SM_OP_NFC_WRITE:
         /* whole pages inside the CC + user area only: a stray write to the one-time
          * lock bytes would make the chip read-only for good */
@@ -309,7 +533,32 @@ uint8_t fw_rx_data(const uint8_t __xdata *payload, uint8_t len)
 
 uint8_t fw_dump_active(void)
 {
-    return dump_active && dump_active != 3;
+    return (dump_active && dump_active != 3) || mc_report;
+}
+
+/* The MISS report after a STATUS: one tag-initiated DATA, retried a few times. */
+static uint8_t __xdata bytes;
+
+void fw_mc_step(void)
+{
+    if (mc_report != 1 || sl_busy())
+        return;
+    mc_frame[0] = SM_OP_MC_MISS;
+    if (mc < 2) {
+        mc_frame[1] = mc_frame[2] = mc_frame[3] = 0;     /* nothing collected here */
+        bytes = 0;
+    } else {
+        mc_frame[1] = (uint8_t)mc_chunks;
+        mc_frame[2] = (uint8_t)(mc_chunks >> 8);
+        mc_frame[3] = mc_csize;
+        bytes = (uint8_t)((mc_chunks + 7u) / 8u);
+        for (mc_k = 0; mc_k < bytes; mc_k++)
+            mc_frame[4 + mc_k] = (uint8_t)~mc_map[mc_k];
+        if (mc_chunks & 7)          /* bits past the last chunk are not missing */
+            mc_frame[3 + bytes] &= (uint8_t)((1u << (mc_chunks & 7)) - 1u);
+    }
+    if (sl_send(SL_NODE_HUB, SL_T_DATA, mc_frame, (uint8_t)(4 + bytes)) == SL_OK)
+        mc_report = 2;
 }
 
 void fw_dump_step(void)
@@ -342,6 +591,13 @@ void fw_dump_step(void)
 
 uint8_t fw_dump_done(uint8_t result)
 {
+    if (mc_report == 2) {
+        if (result == SL_OK || ++mc_rfail >= 3)
+            mc_report = 0;
+        else
+            mc_report = 1;
+        return 1;
+    }
     if (dump_active != 2)
         return 0;                   /* not a dump frame */
     if (result != SL_OK) {
@@ -369,6 +625,8 @@ uint8_t fw_dump_done(uint8_t result)
 
 uint8_t fw_rx_active(void)
 {
+    if (mc == 2)
+        return 1;                   /* listening for the multicast: the window ends it */
     if (active && (uint16_t)((uint16_t)wtimer0_curtime() - last_rx) > FW_TIMEOUT_TICKS)
         abort_transfer();
     return active;

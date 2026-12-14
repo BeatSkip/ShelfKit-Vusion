@@ -79,10 +79,20 @@ static void pwr_park_rail_pins(void)
     DIRC &= (uint8_t)~0x08;
 }
 
+uint8_t pwr_is_on(void)
+{
+    uint8_t m = pwr_mask();
+    return (uint8_t)(((DIRA & m) == m) && ((PORTA & m) == pwr_on_level()));
+}
+
 void pwr_on(void)
 {
     uint8_t m = pwr_mask();
+#if !PWR_USE_U5
+    pwr_park_u5();
+#endif
     PORTA = (uint8_t)((PORTA & (uint8_t)~m) | pwr_on_level());
+    DIRA |= m;
     if (!RAIL_HOLD()) {
         /* the chip selects were parked low: deselect everything at once, before any caller
          * gets to spi_init(), so no two chips share the bus for a moment */

@@ -4,24 +4,29 @@ Read-only investigation of `ShelfKit-Server` (`app.py`, `hubhost.py`, `hub_displ
 
 ## Status (2026-12-13)
 
-Phases 1 and 2 are implemented (uncommitted at the time of writing). The server parts pass `tests/smoke.py`. The hub firmware is build **1.1.0-61** (`Release/shelfkit-axsem-hub-latest.hex`). Neither has been tested on hardware yet.
+Phases 1, 2, 3 (switchable radio profiles with automatic fallback on one hub) and 4 (128-byte chunks, windowed ACKs, multicast OTA, uncoded fast profiles) are implemented. The server suite passes **172/172** tests in `ShelfKit-Server/tests/smoke.py`, and the firmware is build **1.1.0-63** (`Release/shelfkit-axsem-latest.hex`, `Release/shelfkit-axsem-hub-latest.hex`). None of the new radio/multicast paths have been tested on hardware yet. See [radio-profiles.md](radio-profiles.md) for the channel table and migration procedure.
 
 | Item | Where | State |
 |---|---|---|
 | P8 extra pre-arm removed | `app.py` `_send_worker` | done (build 56) |
 | Panel timeout 720 s, plus a 2.2× poll-interval floor per tag | `hub_display.py` | done |
 | `END_SETTLE_S` sleep dropped from the CLI | `hubhost.py` | done |
-| OTA in `B` batches of 16 | `app.py` `_flash_worker` | done; flash-write latency still to be checked on one tag |
+| OTA in `B` batches of 16 (and `N` 128 B windows for 1.1.0-63+) | `app.py` `_flash_worker` | done; flash-write latency still to be checked on one tag |
 | Session scheduler, replacing the interloper | `app.py` | done: up to 3 ECO sessions (`MAX_SESSIONS`); a raw or OTA transfer (≥100 frames) runs alone and un-arms every other tag; each session finishes with its own decode settle, `tag_push` and `record_push` |
-| Air-time tracker | `app.py` `airtime()`, `/api/state`, hub detail row | done; an estimate from frame lengths and the `att=` counts |
+| Air-time tracker | `app.py` `airtime()`, `/api/state`, hub detail row | done; profile-aware budget (`36 s` / `360 s` / `3600 s`) and frame durations |
 | Predictive pre-arm | `app.py` `_rearm_pending` | done: arms the tags expected to poll soonest, up to `PREARM_SLOTS`; drops arms older than 2 h |
-| Non-blocking hub panel refresh | hub `img_rx.c`, `epd.c` | done: `D` END returns at once, and `OK img` follows once the panel is idle; `ERR busy` while it refreshes |
-| `U` un-arm and `W` per-tag delay | hub `main.c` | done; banner flags `unarm=1 wait=1 bgshow=1`; the server staggers tags that poll within 2 s of each other, at most once an hour per tag |
+| Non-blocking hub panel refresh | hub `img_rx.c`, `epd.c` | done (`HUB_DISPLAY 0` by default since build 62 until PB5–RST trace is cut) |
+| `U` un-arm and `W` per-tag delay | hub `main.c` | done; banner flags `unarm=1 wait=1 bgshow=0|1`; the server staggers tags that poll within 2 s of each other, at most once an hour per tag |
 | P11: clear pre-arm only after `sl_reply` succeeds | hub `main.c` | done |
 | `SL_PEERS` 8 → 32 on the hub | `sdcc-project.json` define | done (the tag stays at 8) |
-| Hub UART baud increase | | **skipped**: it needs the bootloader and flasher to agree, and that risk isn't worth it for now |
+| Hub UART baud increase | `shelfhw.{h,c}`, hub `main.c`, `serial_link.py`, `app.py` | **done (build 66)**: hardware `DMA0` 256-slot circular UART0 RX ring (immune to `libmf` `EA=0` FIFO locks) + `H1`/`H4` command (`fastbaud=460800` banner) + 3 s auto-revert; server auto-negotiates 460,800 baud (4×) in place without touching the 38,400 bootloader |
+| Phase 3: switchable radio profiles 0–6 + fallback | `shelfradio.h`, `config.c`, hub `F<nn>`, tag `SM_OP_SET_RADIO`, `app.py`, UI | **done (build 63)**: 868.3 / 869.525 / 869.85 / 868.1 / 868.5 MHz, FEC & fast uncoded, 6-miss fallback to profile 0, Settings → Hub radio + move-all, per-tag inspector control |
+| Phase 3: multi-hub `HubController` refactor | `app.py` | **deferred**: single hub with `F<nn>` switch + tag fallback covers migration first |
+| Phase 4: 128 B chunks + windowed `SL_T_WDATA` | `shelflink.{h,c}`, `sl_proto.c`, hub `N` lines, `img_rx.c`, `fw_rx.c`, `app.py` | **done (build 63)**: `SL_MAX_PAYLOAD=136` on Axsem, up to 8 frames / 1100 B per window, automatic fallback to 28 B `B` batches for older tags |
+| Phase 4: scheduled multicast OTA | `shelfmsg.h`, `fw_rx.c`, hub `M` lines, `app.py`, UI | **done (build 63)**: `JOIN` → single group broadcast → `DONE` → per-tag `STATUS`/`MISS` bitmap repair (`Update all tags at once`) |
+| Phase 4: uncoded fast PHY (FEC off + 64-bit preamble) | `shelfradio.h`, `config.c` (profiles 3 & 4) | **done (build 63)**: selectable per profile without breaking profile 0 compatibility |
 
-The server only uses `U`, `W` and the background refresh when the hub's banner advertises them, so an older hub keeps working.
+The server gates `U`, `W`, `bgshow`, `win`, `mc`, and `radio` on the hub's startup banner and gates 128 B windows, multicast, and `SM_OP_SET_RADIO` on tag firmware `1.1.0-63+`, so older hubs and tags keep working unchanged.
 
 ---
 

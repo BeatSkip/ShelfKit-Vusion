@@ -14,7 +14,9 @@
 #include <libmfflash.h>
 #include <libmfwtimer.h>
 #include <libmfuart.h>
+#if !SHELF_HOST_RX_ISR
 #include <libmfuart0.h>
+#endif
 #include "shelfver.h"
 #include "axradio.h"
 #include "shelf_config.h"   /* the per-target power switches live here */
@@ -237,14 +239,59 @@ void shelfhw_log_boot_done(void) {}
  * ~939 chars, so 2048 holds a whole line plus a partial one. */
 /* P10: a tag never reads host commands (host_rx_getc() is hub-only), so its shelf_config.h
  * shrinks this to a token size and gets 2 KB of XRAM back. */
+#if SHELF_HOST_RX_ISR
+/* Hardware DMA0 circular RX ring for UART0 (AND9349/D Tables 62-65).
+ * libmf's radio_writefifo / radio_readfifo hold EA=0 for ~80-100 us on 136-byte
+ * frames, which overruns a 1-byte U0SHREG even with a high-priority CPU ISR at
+ * 460800 baud (21.7 us/byte). DMA0 runs in hardware independently of EA, moving
+ * each byte straight from U0SHREG into dma_buf[] across a 256-slot circular
+ * descriptor ring (5.56 ms of non-stop 460800-baud headroom). */
+#define HOST_DMA_RING   256u
+
+struct dma_bd {
+    uint16_t bufaddr;           /* XRAM pointer to 1-byte slot */
+    uint8_t  buflen_lo;         /* 1 */
+    uint8_t  buflen_hi;         /* IRQEN=0, ERREN=0, FMT=00, BUFLEN(11:8)=0 */
+    uint8_t  actlen_lo;         /* written by DMA: 1 */
+    uint8_t  actlen_hi;         /* written by DMA: bit 7 = DONE, bit 6 = ERROR */
+    uint16_t bdaddr;            /* XRAM pointer to next descriptor */
+};
+
+static volatile struct dma_bd __xdata dma_bd[HOST_DMA_RING];
+static volatile uint8_t __xdata dma_buf[HOST_DMA_RING];
+static uint8_t __xdata dma_tail;
+volatile uint16_t __xdata host_rx_over;
+volatile uint16_t __xdata host_rx_ferr;
+
+static void host_dma_start(void)
+{
+    uint16_t i;
+
+    DMA0CONFIG = 0x00;
+    DMA0ADDR = 0xFFFFu;
+    for (i = 0; i < HOST_DMA_RING; i++) {
+        dma_bd[i].bufaddr = (uint16_t)&dma_buf[i];
+        dma_bd[i].buflen_lo = 1;
+        dma_bd[i].buflen_hi = 0;
+        dma_bd[i].actlen_lo = 0;
+        dma_bd[i].actlen_hi = 0;
+        dma_bd[i].bdaddr = (uint16_t)&dma_bd[(uint8_t)(i + 1u)];
+    }
+    dma_tail = 0;
+    host_rx_over = 0;
+    host_rx_ferr = 0;
+    DMA0ADDR = (uint16_t)dma_bd;
+    DMA0CONFIG = 0x92;          /* D0RUN (0x80) | D0SOURCE = 10010 (UART 0 Receive) */
+}
+#else
 #ifdef SHELFHW_HOST_RX_RING
 #define HOST_RX_RING    SHELFHW_HOST_RX_RING
 #else
 #define HOST_RX_RING    2048u
 #endif
 static uint8_t __xdata host_rx_buf[HOST_RX_RING];
-static uint16_t __xdata host_rx_head;
-static uint16_t __xdata host_rx_tail;
+static volatile uint16_t __xdata host_rx_head;
+static volatile uint16_t __xdata host_rx_tail;
 
 static void host_rx_pump(void)
 {
@@ -260,6 +307,7 @@ static void host_rx_pump(void)
         }
     }
 }
+#endif
 
 void log_putc(uint8_t c)
 {
@@ -270,7 +318,11 @@ void log_putc(uint8_t c)
     if (log_quiet)
         return;
     while (!(U0STATUS & 0x04))      /* wait for U0TXEMPTY */
+#if !SHELF_HOST_RX_ISR
         host_rx_pump();             /* free time: swallow anything arriving */
+#else
+        ;
+#endif
     U0SHREG = c;
 #if !SHELF_FIX_UART_SLEEP
     /* U0TXIE. No UART interrupt is enabled to clear it again, and libmf's wtimer_cansleep()
@@ -384,6 +436,14 @@ static uint32_t __xdata meter_radio;
 static void log_uart_start(void)
 {
     uart_timer0_baud(CLKSRC_FRCOSC, 115200, 20000000);
+#if SHELF_HOST_RX_ISR
+    /* Same register setup as libmf's uart0_init(0, 8, 1) without pulling in its
+     * uart0_irq / FIFO tables: Timer 0 BRG, 8N1, RX deglitch on, RX+TX enabled,
+     * U0TXIE off. host_rx_init() enables EIE_4 once the hub's boot is done. */
+    U0MODE = 0x41;
+    U0CTRL = 0x07;
+    EIE_4 = 0;
+#else
     uart0_init(0, 8, 1);
     /* libmf's uart0_init() ends with EIE_4 = 1: it enables the UART0 interrupt for its own
      * buffered driver, with the receive interrupt armed (U0CTRL = 0x07). This firmware polls
@@ -394,6 +454,7 @@ static void log_uart_start(void)
      * crashed the tag on the first image transfer after any Sleep (1.1.0-44/-45: BEGIN
      * acked, then "no ack" for ever). Switch it off right here, for every caller. */
     EIE_4 = 0;
+#endif
 }
 #endif
 
@@ -469,6 +530,11 @@ static void shelfhw_resume_clocks(void)
     } else
 #endif
         frc_calibrate(128);
+#if SHELF_HOST_RX_ISR
+    /* Keep the 20 MHz FRC locked to the 32.768 kHz crystal continuously on the
+     * always-powered hub so warming up never drifts the 460800-baud clock. */
+    OSCCALIB = 0x01;
+#endif
     LPOSCCONFIG = 0x09;
     /* PCON.WAKEUP is set, so this is libmf's wake path: it keeps wake-up timer 0's queue,
      * re-enables both timer interrupts in WTIRQEN and re-reads timer 1's counter */
@@ -550,6 +616,11 @@ void shelfhw_init(void)
     FRCOSCCONFIG = (6 << 3) | CLKSRC_LPXOSC;
     WTCFGB = (1 << 3) | CLKSRC_LPXOSC;
     frc_calibrate(128);
+#if SHELF_HOST_RX_ISR
+    /* Keep the 20 MHz FRC locked to the 32.768 kHz crystal continuously on the
+     * always-powered hub so warming up never drifts the 460800-baud clock. */
+    OSCCALIB = 0x01;
+#endif
 
     /* Wake-up timers as the radio engine expects them */
     LPOSCCONFIG = 0x09;
@@ -593,13 +664,61 @@ void shelfhw_poll_awake(void)
 void host_rx_init(void)
 {
     DIRB &= (uint8_t)~0x20;         /* PB5 input ... */
-    PORTB |= 0x20;                  /* ... with pull-up, UART0 RX is enabled by uart0_init() */
+    PORTB |= 0x20;                  /* ... with pull-up, UART0 RX is enabled by U0CTRL */
+#if SHELF_HOST_RX_ISR
+    EIE_4 = 0;                      /* DMA0 services U0SHREG; no CPU UART0 IRQ */
+    while (U0STATUS & 0x01) {       /* drop any byte latched before RX was enabled */
+        (void)U0SHREG;
+        U0CTRL |= 0x04;
+    }
+    U0CTRL = 0x07;                  /* U0RXEN | U0TXEN | U0RXIE (U0TXIE stays 0) */
+    host_dma_start();
+#else
+    host_rx_head = 0;
+    host_rx_tail = 0;
+#endif
 }
+
+#if SHELF_HOST_RX_ISR
+void host_uart_baud(uint32_t baud)
+{
+    /* Wait until the final byte and its stop bit have left the shift register before
+     * retiming Timer 0, so the host receives "OK baud ..." cleanly at the old speed. */
+    while (!(U0STATUS & 0x04))      /* U0TXEMPTY */
+        ;
+    while (!(U0STATUS & 0x40))      /* U0TXIDLE */
+        ;
+    delay(150);                     /* margin past the last stop bit at 115200 */
+    DMA0CONFIG = 0x00;
+    DMA0ADDR = 0xFFFFu;
+    uart_timer0_baud(CLKSRC_FRCOSC, baud, 20000000);
+    while (U0STATUS & 0x01) {       /* discard any framing noise from the speed step */
+        (void)U0SHREG;
+        U0CTRL |= 0x04;
+    }
+    host_dma_start();
+}
+#endif
 
 int16_t host_rx_getc(void)
 {
     uint8_t c;
+#if SHELF_HOST_RX_ISR
+    uint8_t st = dma_bd[dma_tail].actlen_hi;
 
+    if (st & 0x80) {                /* DMA DONE */
+        c = dma_buf[dma_tail];
+        if (st & 0x40)
+            host_rx_ferr++;
+        dma_bd[dma_tail].actlen_lo = 0;
+        dma_bd[dma_tail].actlen_hi = 0;
+        dma_tail++;                 /* uint8_t: wraps 255 -> 0 */
+        return c;
+    }
+    if (U0STATUS & 0x02)
+        host_rx_over++;
+    return -1;
+#else
     host_rx_pump();
     if (host_rx_tail != host_rx_head) {
         c = host_rx_buf[host_rx_tail];
@@ -607,6 +726,7 @@ int16_t host_rx_getc(void)
         return c;
     }
     return -1;
+#endif
 }
 
 /* ── radio power ──────────────────────────────────────────────────────────
@@ -621,9 +741,10 @@ int16_t host_rx_getc(void)
  * the transceiver and only forced on for radio work. Waking re-forces it and
  * gives it a few milliseconds to settle before the radio is asked to receive.
  */
+static uint16_t __xdata vdd_a, vdd_b, vdd_c, vdd_t;   /* xdata: IRAM is full */
+
 uint16_t shelfhw_measure_vdd(void) __reentrant
 {
-    uint16_t vdd;
 
     /* Never write PCON here. This runs on every poll, and PCON.SWRESET (bit 4)
      * reads back 1 after a software reset, so writing the register back re-arms
@@ -639,12 +760,25 @@ uint16_t shelfhw_measure_vdd(void) __reentrant
     while (ADCCLKSRC & 0x80)    /* wait for it to finish */
         ;
     ADCCLKSRC = 0x07;
-    vdd = (ADCCH0VAL >> 2) + (ADCCH1VAL >> 2) + (ADCCH2VAL >> 2) + (ADCCH3VAL >> 2);
-    /* average -> volts * 256 */
-    vdd >>= 5;
-    vdd += vdd >> 2;
-    vdd -= 9 << 7;
-    return vdd;
+    /* Channel 0 is the sweep's first conversion, taken while the ADC is still waking: it
+     * read low on cells with some internal resistance (downward single-poll dips). Drop it
+     * and take the median of the other three. */
+    vdd_a = ADCCH1VAL;
+    vdd_b = ADCCH2VAL;
+    vdd_c = ADCCH3VAL;
+    if (vdd_a > vdd_b) {
+        vdd_t = vdd_a;
+        vdd_a = vdd_b;
+        vdd_b = vdd_t;
+    }
+    /* a <= b now; the median is b, unless c is below it */
+    if (vdd_b > vdd_c)
+        vdd_b = (vdd_a > vdd_c) ? vdd_a : vdd_c;
+    /* VDDIO = value * 10 / 65536 - 4.5 V, in V * 256 = (value >> 3) * 5 / 16 - 1152,
+     * rounded. The old "+ (v >> 2)" step truncated twice: it read ~4 mV low and never
+     * produced every fifth code. */
+    vdd_b >>= 3;
+    return (uint16_t)((uint16_t)(vdd_b * 5u + 8u) >> 4) - (9u << 7);
 }
 
 static uint8_t __xdata radio_deep;  /* radio parked in AX5043 deep sleep: SPI pins are GPIO */

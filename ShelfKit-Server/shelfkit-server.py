@@ -43,8 +43,10 @@ library) and pillow for the image conversion:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -59,7 +61,7 @@ except ImportError:  # pragma: no cover - environment check
         "pyserial is required:  pip install -r ShelfKit-Server/requirements.txt"
     )
 
-from shelfkit import gpio_lines, webapp  # noqa: E402 - after the sys.path fix above
+from shelfkit import gpio_lines, supervisor, webapp  # noqa: E402 - after the sys.path fix above
 from shelfkit.app import App, build_specs  # noqa: E402
 from shelfkit.serial_link import DEFAULT_BAUD, available_ports  # noqa: E402
 from shelfkit.store import Store  # noqa: E402
@@ -102,6 +104,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="shortest time between two redraws of the hub panel (default 60)")
     ap.add_argument("--hub-display-title", metavar="TEXT", help="header of the hub panel")
     ap.add_argument("--list", action="store_true", help="list serial ports and exit")
+    ap.add_argument(
+        "--no-supervise", action="store_true",
+        help="run directly without the restart supervisor (POST /api/admin/restart disabled)",
+    )
     gpio_lines.add_arguments(ap, panes=True)
     args = ap.parse_args(argv)
 
@@ -111,6 +117,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if len(args.ports) > 2:
         ap.error("this tool opens exactly two ports")
+
+    # By default run under the tiny restart supervisor so local tooling / MCP can
+    # trigger a clean restart (COM ports + SQLite closed first, then respawned in this console).
+    supervised = supervisor.consume_supervised_env()
+    if not args.no_supervise and not supervised:
+        raw_argv = list(sys.argv[1:]) if argv is None else list(argv)
+        return supervisor.run_supervised(Path(__file__).resolve(), raw_argv)
 
     store = None
     if not args.no_store:
@@ -181,21 +194,39 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_browser:
         threading.Timer(0.4, webbrowser.open, args=(url,)).start()
 
+    restart_flag = threading.Event()
+    app.supervised = supervised
+
+    def _trigger_restart() -> None:
+        if restart_flag.is_set():
+            return
+        restart_flag.set()
+        # Delay slightly so the HTTP 200 JSON reply finishes flushing before shutdown.
+        threading.Timer(0.15, server.shutdown).start()
+
+    if app.supervised:
+        app._restart_cb = _trigger_restart
+
     try:
         server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
         print()
     finally:
         for pane in app.panes.values():
+            # If the hub was auto-negotiated to fast baud (460800), revert it to its base
+            # baud (115200) before closing the port so the next start finds it cleanly.
+            if pane.worker.is_open and pane.worker.live_baud > pane.spec.baud:
+                pane.worker.write(b"H1\n")
+                time.sleep(0.08)
             pane.worker.close()
         server.server_close()
         if inkhost is not None:
             inkhost.close()
         if store is not None:
-            app._event("stop", None, "server stopped")
+            app._event("stop", None, "server restarting" if restart_flag.is_set() else "server stopped")
             store.close()
-        print("stopped")
-    return 0
+        print("restarting..." if restart_flag.is_set() else "stopped", flush=True)
+    return supervisor.RESTART_EXIT_CODE if restart_flag.is_set() else 0
 
 
 if __name__ == "__main__":

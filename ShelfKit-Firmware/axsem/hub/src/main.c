@@ -26,6 +26,7 @@
 #include "shelfver.h"
 #include "shelf_config.h"
 #include "pwr.h"
+#include "shelfradio.h"
 #include "img_rx.h"
 
 static uint8_t __xdata rsp[SM_RSP_LEN];
@@ -79,6 +80,13 @@ static void log_rx(const struct sl_rx __xdata *rx)
         for (i = 1; i < rx->len; i++)
             log_hex8(rx->payload[i]);
     }
+    if (rx->type == SL_T_DATA && rx->len > 0 && rx->payload[0] == SM_OP_MC_MISS) {
+        /* a tag's report after a multicast update: chunk count, size, missing bitmap */
+        uint8_t i;
+        log_puts(" miss=");
+        for (i = 1; i < rx->len; i++)
+            log_hex8(rx->payload[i]);
+    }
     /* 4-byte polls are the old firmware; 6-byte ones add the supply voltage.
      * Print each field only when the bytes are actually there. */
     if (rx->type == SL_T_POLL && rx->len >= 4) {
@@ -121,6 +129,22 @@ static void log_rx(const struct sl_rx __xdata *rx)
             log_dec((uint16_t)rx->payload[SM_POLL_IMG_DS_LO] |
                     ((uint16_t)rx->payload[SM_POLL_IMG_DS_HI] << 8));
         }
+        if (rx->len >= SM_POLL_EXT3_LEN) {
+            /* 1.1.0-63: the radio profile it keeps, and its settings */
+            log_puts(" radio=");
+            log_dec(rx->payload[SM_POLL_RADIO]);
+            log_puts(" pf=");
+            log_hex8(rx->payload[SM_POLL_FLAGS]);
+        }
+        if (rx->len >= SM_POLL_EXT4_LEN) {
+            /* the battery under load (1/256 V) and the die temperature */
+            log_puts(" sag=");
+            log_hex8(rx->payload[SM_POLL_SAG]);
+            log_puts(" temp=");
+            log_sdec((int8_t)rx->payload[SM_POLL_TEMP]);
+            log_puts(" esag=");
+            log_hex8(rx->payload[SM_POLL_EPD_SAG]);
+        }
     }
     log_nl();
 }
@@ -144,8 +168,11 @@ static void log_rx(const struct sl_rx __xdata *rx)
 /* 16 rather than 8: the line is one serial write per batch, and 16 still leaves the
  * hub's XRAM comfortable (see the ring size below). 32 is the ceiling with a power-of-two
  * host ring; 48 and 64 do not fit in the AX8052's 8 KB. */
+/* 1.1.0-63: a frame can carry 132 bytes now, so the batch is capped in bytes rather than
+ * frames: 16 short frames as before, or 8 of the 128-byte chunks. 16 x 133 would not fit
+ * the 8 KB XRAM twice over (raw bytes + the hex line). */
 #define BLK_MAX_FRAMES  16
-#define BLK_MAX_BYTES   (3 + BLK_MAX_FRAMES * (1 + SL_MAX_PAYLOAD) + 1)
+#define BLK_MAX_BYTES   1100
 #define LINE_MAX        (1 + 2 * BLK_MAX_BYTES + 2)
 
 static char __xdata line[LINE_MAX];
@@ -167,8 +194,21 @@ static uint8_t __xdata blk_i;
 static uint8_t __xdata blk_active;
 static uint8_t __xdata blk_att;
 static uint16_t __xdata blk_dst;
+/* 'B' = every frame acknowledged, 'N' = a window (SL_T_WDATA, only the last frame - the
+ * one with SL_W_ACK - waits for its ACK, which says how many arrived in order), 'M' =
+ * multicast (SL_T_WDATA to a group address, nobody answers) */
+static char __xdata blk_mode;
+static uint16_t __xdata blk_t0;     /* when the last unacknowledged frame went out */
+/* gap after a frame nobody acknowledges, in wake-up-timer ticks (~2 ms each): the tag
+ * handles each frame (panel / flash / decoder) before the next one lands in its single
+ * receive buffer */
+#ifndef HUB_W_GAP_TICKS
+#define HUB_W_GAP_TICKS 3
+#endif
 
 static void batch_step(void);
+static void on_rx(const struct sl_rx __xdata *rx);
+static void on_done(const struct sl_done __xdata *done);
 
 static int8_t hexval(char c)
 {
@@ -250,9 +290,26 @@ static void batch_step(void)
         blk_active = 0;
         return;
     }
-    r = sl_send(blk_dst, SL_T_DATA, &blk_raw[blk_off[blk_i]], blk_len[blk_i]);
-    if (r == SL_ERR_BUSY)
-        return;                     /* the main loop will try again */
+    /* after a frame nobody acknowledged: a short gap, and the transmitter must be done */
+    if (blk_mode != 'B' && (uint16_t)((uint16_t)wtimer0_curtime() - blk_t0) < HUB_W_GAP_TICKS)
+        return;
+    if (blk_mode != 'B' && !(blk_raw[blk_off[blk_i]] & SL_W_ACK)) {
+        r = sl_send_once(blk_dst, SL_T_WDATA, &blk_raw[blk_off[blk_i]], blk_len[blk_i]);
+        if (r == SL_ERR_BUSY)
+            return;                 /* still sending the previous one */
+        if (r == SL_OK) {
+            blk_t0 = (uint16_t)wtimer0_curtime();
+            if (blk_att < 1)
+                blk_att = 1;
+            blk_i++;
+            return;                 /* the main loop sends the next */
+        }
+    } else {
+        r = sl_send(blk_dst, blk_mode == 'B' ? SL_T_DATA : SL_T_WDATA,
+                    &blk_raw[blk_off[blk_i]], blk_len[blk_i]);
+        if (r == SL_ERR_BUSY)
+            return;                     /* the main loop will try again */
+    }
     if (r != SL_OK) {
         log_puts("ERR send\r\n");
         blk_active = 0;
@@ -351,7 +408,9 @@ static void cmd_batch(void)
         return;
     }
     blk_dst = (uint16_t)blk_raw[0] | ((uint16_t)blk_raw[1] << 8);
-    if (blk_dst == SHELF_NODE_ID || blk_dst == 0) {
+    blk_mode = line[0];
+    if (blk_dst == SHELF_NODE_ID || blk_dst == 0
+        || ((blk_dst >= SM_MC_ADDR(0)) != (blk_mode == 'M'))) {   /* M only to a group */
         log_puts("ERR addr\r\n");
         return;
     }
@@ -368,7 +427,7 @@ static void cmd_batch(void)
             return;
         }
         len = blk_raw[off];
-        if (len == 0 || len > SL_MAX_PAYLOAD ||
+        if (len == 0 || len > SL_MAX_PAYLOAD || (blk_mode != 'B' && len < SL_W_HDR + 1) ||
             (uint16_t)off + 1u + len > (uint16_t)(n - 1)) {
             log_puts("ERR len\r\n");
             return;
@@ -383,9 +442,84 @@ static void cmd_batch(void)
     }
     blk_i = 0;
     blk_att = 0;
+    blk_t0 = (uint16_t)wtimer0_curtime() - HUB_W_GAP_TICKS;
     blk_active = 1;
     batch_step();
 }
+
+/* F<hh>: switch to radio profile hh (shelfradio.h). The radio is set up again from scratch
+ * (reset, ranging, receive), ~50 ms; tags on another profile are not heard until the host
+ * switches back. Not while a send is in flight. */
+static void cmd_radio(void)
+{
+    int8_t hi = (line_len >= 3) ? hexval(line[1]) : -1;
+    int8_t lo = (line_len >= 3) ? hexval(line[2]) : -1;
+    uint8_t p;
+
+    if (hi < 0 || lo < 0) {
+        log_puts("ERR hex\r\n");
+        return;
+    }
+    if (blk_active || sl_busy()) {
+        log_puts("ERR busy\r\n");
+        return;
+    }
+    p = (uint8_t)((hi << 4) | lo);
+    if (!shelf_radio_select(p)) {
+        log_puts("ERR radio\r\n");
+        return;
+    }
+    if (sl_init(SHELF_NODE_ID, SHELF_NET_ID, on_rx, on_done) != AXRADIO_ERR_NOERROR) {
+        log_puts("ERR radio init\r\n");
+        return;
+    }
+    log_puts("OK radio ");
+    log_dec(shelf_radio_profile);
+    log_nl();
+}
+
+#if SHELF_HOST_RX_ISR
+/* Auto-negotiated host UART speed (H1 = 115200, H4 = 460800). The hub always boots at
+ * 115200 so consoles and older servers keep working. After switching up to 460800 the hub
+ * waits HUB_BAUD_CONFIRM_MS for a P or V at the new rate; if none arrives (e.g. a bridge
+ * that drops bytes at 460800), it drops back to 115200 on its own. */
+#define HUB_BAUD_FAST       460800UL
+#define HUB_BAUD_CONFIRM_MS 3000u
+static uint8_t __xdata baud_mult = 1;
+static uint8_t __xdata baud_confirm;
+static uint16_t __xdata baud_t0;
+
+static void cmd_baud(void)
+{
+    uint8_t want;
+
+    if (line_len < 2 || (line[1] != '1' && line[1] != '4')) {
+        log_puts("ERR baud\r\n");
+        return;
+    }
+    if (blk_active || sl_busy()) {
+        log_puts("ERR busy\r\n");
+        return;
+    }
+    want = (uint8_t)(line[1] - '0');
+    if (want == 4) {
+        log_puts("OK baud 460800\r\n");
+        if (baud_mult != 4) {
+            host_uart_baud(HUB_BAUD_FAST);
+            baud_mult = 4;
+            baud_confirm = 1;
+            baud_t0 = (uint16_t)wtimer0_curtime();
+        }
+    } else {
+        log_puts("OK baud 115200\r\n");
+        if (baud_mult != 1) {
+            host_uart_baud(115200UL);
+            baud_mult = 1;
+        }
+        baud_confirm = 0;
+    }
+}
+#endif
 
 /* Printed at boot and again for a V command: the host reads its capabilities
  * from this line, and the server may have started after the boot. */
@@ -401,6 +535,11 @@ static void log_banner(void)
     log_puts(" dump=1 batch=1 show=0 unarm=1 wait=1 bgshow=0 led=");
 #endif
     log_dec(hub_led);
+    log_puts(" win=1 mc=1 radio=");
+    log_dec(shelf_radio_profile);
+#if SHELF_HOST_RX_ISR
+    log_puts(" fastbaud=460800");
+#endif
     log_puts(" fw=");
     log_dec(SHELF_FW_MAJOR);
     log_puts(".");
@@ -460,6 +599,10 @@ static void host_line(void)
     if (line_overflow) {
         log_puts("ERR len\r\n");
     } else if (line_len) {
+#if SHELF_HOST_RX_ISR
+        if (baud_confirm && (line[0] == 'P' || line[0] == 'V'))
+            baud_confirm = 0;       /* host confirmed the fast rate works */
+#endif
         if (line[0] == 'P')
             log_puts("PONG\r\n");
         else if (line[0] == 'V')
@@ -525,14 +668,32 @@ static void host_line(void)
         }
         else if (line[0] == 'S')
             cmd_send();
-        else if (line[0] == 'B')
+        else if (line[0] == 'B' || line[0] == 'N' || line[0] == 'M')
             cmd_batch();
+        else if (line[0] == 'F')
+            cmd_radio();
+#if SHELF_HOST_RX_ISR
+        else if (line[0] == 'H')
+            cmd_baud();
+#endif
 #if HUB_DISPLAY
         else if (line[0] == 'D')
             cmd_img();
 #endif
-        else
-            log_puts("ERR cmd\r\n");
+        else {
+            log_puts("ERR cmd");
+#if SHELF_HOST_RX_ISR
+            log_puts(" b0=");
+            log_hex8((uint8_t)line[0]);
+            log_puts(" len=");
+            log_dec(line_len);
+            log_puts(" ov=");
+            log_dec(host_rx_over);
+            log_puts(" fe=");
+            log_dec(host_rx_ferr);
+#endif
+            log_nl();
+        }
     }
     line_len = 0;
     line_overflow = 0;
@@ -559,6 +720,18 @@ static void on_done(const struct sl_done __xdata *done)
     if (blk_active) {
         if (done->attempts > blk_att)
             blk_att = done->attempts;
+        if (done->result == SL_OK && blk_mode == 'N') {
+            /* the window's last frame: its ACK says how many frames arrived in order */
+            log_puts("SENT ");
+            log_hex16(blk_dst);
+            log_puts(" ok att=");
+            log_dec(blk_att);
+            log_puts(" win=");
+            log_dec((done->rsp && done->rsp->len >= 2) ? done->rsp->payload[1] : 0);
+            log_nl();
+            blk_active = 0;
+            return;
+        }
         if (done->result != SL_OK) {
             /* Which frame of the batch was not acknowledged: without this the
              * only symptom is a whole batch failing, which says nothing about
@@ -696,5 +869,14 @@ void main(void)
             shelfhw_led(SHELFHW_LED_GREEN, 0);
             led_lit = 0;
         }
+#if SHELF_HOST_RX_ISR
+        if (baud_confirm && (uint16_t)((uint16_t)wtimer0_curtime() - baud_t0)
+                            >= SHELFHW_MS_TO_TICKS(HUB_BAUD_CONFIRM_MS)) {
+            baud_confirm = 0;
+            baud_mult = 1;
+            host_uart_baud(115200UL);
+            log_puts("OK baud 115200\r\n");
+        }
+#endif
     }
 }

@@ -222,6 +222,13 @@ const ui = {
   inspectorIntervalNote: $("inspector-interval-note"),
   inspectorRail: $("inspector-rail"),
   inspectorRailNote: $("inspector-rail-note"),
+  inspectorRadio: $("inspector-radio"),
+  inspectorRadioNote: $("inspector-radio-note"),
+  inspectorMulticast: $("inspector-multicast"),
+  inspectorMcStatus: $("inspector-mc-status"),
+  setHubRadio: $("set-hub-radio"),
+  setRadioMove: $("set-radio-move"),
+  setRadioNote: $("set-radio-note"),
   inspectorService: $("inspector-service"),
   inspectorNfc: $("inspector-nfc"),
   inspectorForm: $("inspector-form"),
@@ -551,6 +558,9 @@ function tagRows() {
       low,
       battery: volts,
       batteryPct: detail.vdd ? detail.vdd.percent : null,
+      batterySettling: !!(detail.vdd && detail.vdd.settling),
+      batteryLast: detail.vdd ? detail.vdd.last ?? null : null,
+      batteryLoad: detail.vdd ? detail.vdd.load || null : null,
       fw: detail.fw || null,
       seen,
       count: detail.count ?? count,
@@ -561,6 +571,10 @@ function tagRows() {
       railOff: detail.rail_off ?? null,             // power mode it acknowledged (null = never set)
       railPending: detail.rail_pending ?? null,     // a change still waiting for the tag
       railSupported: !!detail.rail_supported,       // its firmware takes the command
+      radio: detail.radio ?? null,                  // radio profile it stores (from its poll)
+      radioFallback: !!detail.radio_fallback,       // on profile 0 for now: lost the hub
+      radioPending: detail.radio_pending ?? null,
+      radioSupported: !!detail.radio_supported,
       nfcUrl: detail.nfc_url || null,               // what its NFC chip opens, as read back
       nfcPending: !!detail.nfc_pending,
       silentAfter,
@@ -1709,7 +1723,21 @@ function renderInspector() {
     ["Status", statusWord(row)],
     ["Heard", heardText(row)],
     ["Check-ins", String(row.count)],
-    ["Battery", row.battery != null ? `${row.battery.toFixed(2)} V, ${row.batteryPct ?? 0}%` : "No reading", row.low],
+    ["Battery", row.battery != null
+      ? `${row.battery.toFixed(2)} V, ${row.batteryPct ?? 0}%`
+        + (row.batterySettling ? " (settling after a reset or a transfer)" : "")
+        + (row.batteryLast != null && Math.abs(row.batteryLast - row.battery) >= 0.01
+          ? `, last reading ${row.batteryLast.toFixed(2)} V` : "")
+      : "No reading", row.low],
+    ["Under load", row.batteryLoad
+      ? [row.batteryLoad.sag_v != null
+          ? `${Math.round(row.batteryLoad.sag_v * 1000)} mV drop with the radio on (~${row.batteryLoad.r_ohm} Ω)`
+          : null,
+        row.batteryLoad.epd_sag_v != null
+          ? `${Math.round(row.batteryLoad.epd_sag_v * 1000)} mV during the last refresh` : null,
+        row.batteryLoad.temp_c != null ? `${row.batteryLoad.temp_c} °C` : null,
+        `${ageText(row.batteryLoad.age)} ago`].filter(Boolean).join(", ")
+      : "Not reported (tag firmware 1.1.0-63, hourly)"],
     ["Firmware", row.fw
       ? `${row.fw.version}-${row.fw.build}${outdated ? `, Release/ has ${newest.build}` : newest ? ", up to date" : ""}`
       : "Not reported (tap the tag with a phone)", outdated],
@@ -1752,6 +1780,24 @@ function renderInspector() {
     : row.railOff ? "No NFC tap wake: changes reach the tag only at its check-ins." : "";
   ui.inspectorRailNote.hidden = !railNote;
   setText(ui.inspectorRailNote, railNote);
+  if (document.activeElement !== ui.inspectorRadio) {
+    ui.inspectorRadio.value = String(row.radioPending ?? row.radio ?? 0);
+  }
+  ui.inspectorRadio.disabled = !row.radioSupported && row.radioPending == null;
+  const hubRadio = state?.airtime?.radio ?? 0;
+  const radioNote = row.radioPending != null
+    ? "Queued. The tag restarts into it at its next check-in."
+    : !row.radioSupported ? "Needs tag firmware 1.1.0-63 or later."
+    : row.radioFallback ? "Lost the hub on its own profile: on profile 0 for now."
+    : (row.radio ?? 0) !== hubRadio ? `The hub is on profile ${hubRadio}: move it too.` : "";
+  ui.inspectorRadioNote.hidden = !radioNote;
+  setText(ui.inspectorRadioNote, radioNote);
+  const mc = state?.multicast;
+  setText(ui.inspectorMcStatus, mc
+    ? `Multicast ${mc.name}: ${mc.state}`
+      + (mc.state === "joining" ? `, broadcast in ${mc.start_in_s} s` : "")
+      + " · " + Object.entries(mc.targets).map(([t, s]) => `${t} ${s}`).join(", ")
+    : "");
 
   const alertText = row.failed
     ? `${row.reason}: ${row.failed.error || "see Logs for what happened."}`
@@ -2700,7 +2746,7 @@ function renderHubDetail(pane, rows) {
       if (air) {
         list.push(hubRow("Radio air time",
           `${air.last_hour_s.toFixed(1)} s sent in the last hour, ${air.percent}% of the ${air.budget_s} s `
-          + `the 868.0–868.6 MHz band allows (1%) · ${plural(air.armed, "tag")} flagged for data. `
+          + `per hour radio profile ${air.radio} allows (${air.radio_label}) · ${plural(air.armed, "tag")} flagged for data. `
           + "Estimated from the frames sent.", null));
       }
     }
@@ -3264,7 +3310,7 @@ function minutesText(seconds) {
 // Stored by the server (shelfkit/prefs.py), so every browser sees the same values.
 const DEFAULT_PREFS = {
   late_after_s: 330, silent_after_s: 630, forget_after_s: 900, low_battery_v: 2.5,
-  fleet_view: "wall", wall_size: "full", show_tag_port: true, hub_led: true,
+  fleet_view: "wall", wall_size: "full", show_tag_port: true, hub_led: true, hub_radio: 0,
 };
 const settingsInputs = {
   late_after_s: [ui.setLate, 60],
@@ -3289,6 +3335,7 @@ function loadSettingsForm() {
   ui.setAxsdb.value = prefs.axsdb_path || "";
   ui.setPublicUrl.value = prefs.public_url || "";
   ui.setHubLed.checked = prefs.hub_led !== false;
+  ui.setHubRadio.value = String(prefs.hub_radio ?? 0);
   setSettingsDirty(false);
 }
 
@@ -3345,6 +3392,7 @@ function settingsFromForm() {
   out.axsdb_path = ui.setAxsdb.value.trim();
   out.public_url = ui.setPublicUrl.value.trim();
   out.hub_led = ui.setHubLed.checked;
+  out.hub_radio = Number(ui.setHubRadio.value);
   return out;
 }
 
@@ -3774,6 +3822,50 @@ ui.inspectorRail.addEventListener("change", () => {
       ? `Battery saver queued for ${inspected}: the tag restarts into it at its next check-in`
       : `NFC tap queued for ${inspected}: the tag restarts into it at its next check-in`,
     ui.inspectorRail);
+});
+ui.inspectorRadio.addEventListener("change", () => {
+  if (!inspected) return;
+  const profile = Number(ui.inspectorRadio.value);
+  ui.inspectorRadio.blur();
+  queueCommand(inspected, "radio", { profile },
+    `Radio profile ${profile} queued for ${inspected}: it restarts into it at its next check-in`,
+    ui.inspectorRadio);
+});
+ui.inspectorMulticast.addEventListener("click", async () => {
+  if (!ui.inspectorFw.value) return;
+  const tags = (state?.tags || []).map(([addr]) => hex4(addr));
+  ui.inspectorMulticast.disabled = true;
+  try {
+    const payload = await postJSON("/api/firmware/multicast", { tags, path: ui.inspectorFw.value });
+    render(payload.state);
+    const r = payload.result || {};
+    if (r.ok) {
+      toast(`Multicast to ${r.targets.length} tag(s): broadcast in ${r.start_in_s} s`
+        + (r.skipped.length ? `, ${r.skipped.length} skipped (older firmware)` : ""));
+    } else {
+      toast(r.error || "Multicast refused", "bad");
+    }
+  } catch (err) {
+    toast(`Couldn't start the multicast: ${err.message}`, "bad");
+  } finally {
+    ui.inspectorMulticast.disabled = false;
+  }
+});
+ui.setRadioMove.addEventListener("click", async () => {
+  const profile = Number(ui.setHubRadio.value);
+  ui.setRadioMove.disabled = true;
+  try {
+    const payload = await postJSON("/api/radio/move", { profile });
+    render(payload.state);
+    const r = payload.result || {};
+    setText(ui.setRadioNote, `Profile ${profile} queued for ${r.queued.length} tag(s)`
+      + (r.skipped.length ? `; not for ${r.skipped.join(", ")} (older firmware)` : "")
+      + ". Save the hub setting once they have checked in.");
+  } catch (err) {
+    toast(`Couldn't queue the profile: ${err.message}`, "bad");
+  } finally {
+    ui.setRadioMove.disabled = false;
+  }
 });
 ui.inspectorNfc.addEventListener("click", () => {
   if (inspected) {

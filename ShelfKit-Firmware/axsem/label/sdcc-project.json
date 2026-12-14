@@ -22,7 +22,9 @@
     "../shared/shelfid/inc"
   ],
   "defines": [
-    "SHELF_WAKE_LPXOSC=1"
+    "SHELF_WAKE_LPXOSC=1",
+    "SL_WINDOW",
+    "SL_MAX_PAYLOAD=136"
   ],
   "libraries": [
     "../lib"

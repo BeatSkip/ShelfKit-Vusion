@@ -827,6 +827,25 @@
           <p class="hint">Sent to the hub when its port opens, after it resets, and when you save.
             The blue start-up flash and the red error blink stay on. Older hub firmware
             ignores it: flash the current shelfkit-axsem-hub image to use this.</p>
+          <label>Hub radio profile
+            <select id="set-hub-radio">
+                <option value="0">0 · 868.3 MHz, original (1 %)</option>
+                <option value="1">1 · 869.525 MHz (10 %)</option>
+                <option value="2">2 · 869.85 MHz, 6 dBm (no duty limit)</option>
+                <option value="3">3 · 869.525 MHz fast, no FEC (10 %)</option>
+                <option value="4">4 · 869.85 MHz fast, 6 dBm, no FEC</option>
+                <option value="5">5 · 868.1 MHz (1 %)</option>
+                <option value="6">6 · 868.5 MHz (1 %)</option>
+            </select>
+          </label>
+          <p class="hint">The channel the hub talks on, sent as F&lt;nn&gt; when you save and after it
+            resets (hub firmware 1.1.0-63). Tags only hear it on the same profile: queue it for
+            the tags first, let them check in, then move the hub. A tag left behind finds the
+            hub again on profile 0 after 6 missed check-ins.</p>
+          <div class="row">
+            <button id="set-radio-move" type="button">Queue this profile for every tag</button>
+          </div>
+          <p id="set-radio-note" class="hint"></p>
         </section>
 
         <section class="setting-group" data-tab="general" aria-labelledby="set-display">
@@ -1004,6 +1023,20 @@
               </select>
             </label>
             <p id="inspector-rail-note" class="interval-note" hidden></p>
+            <label class="inspector-interval"
+                   title="The radio channel and coding the tag keeps. Move the hub too (Settings > Hub): a tag that misses 6 check-ins in a row tries profile 0 again, so it is never lost. Stored on the tag; it restarts into the new profile at its next check-in.">
+              <span>Radio profile</span>
+              <select id="inspector-radio">
+                <option value="0">0 · 868.3 MHz, original (1 %)</option>
+                <option value="1">1 · 869.525 MHz (10 %)</option>
+                <option value="2">2 · 869.85 MHz, 6 dBm (no duty limit)</option>
+                <option value="3">3 · 869.525 MHz fast, no FEC (10 %)</option>
+                <option value="4">4 · 869.85 MHz fast, 6 dBm, no FEC</option>
+                <option value="5">5 · 868.1 MHz (1 %)</option>
+                <option value="6">6 · 868.5 MHz (1 %)</option>
+              </select>
+            </label>
+            <p id="inspector-radio-note" class="interval-note" hidden></p>
             <button id="inspector-service" type="button"
                     title="Draw a label with this tag's ID, alias and notes, then send it">Send service label</button>
             <button id="inspector-nfc" type="button"
@@ -1111,6 +1144,11 @@
         <p class="hint">The tag stores the file, checks it and restarts with the same ID. It may
           take up to the next check-in to begin.</p>
         <p id="inspector-fw-status" class="hint"></p>
+        <div class="row">
+          <button id="inspector-multicast" type="button"
+                  title="Send this file to every tag on 1.1.0-63 or later at once: each is told at its next check-in when to listen, the hub broadcasts the image once, then each tag gets only the chunks it missed.">Update all tags at once</button>
+        </div>
+        <p id="inspector-mc-status" class="hint"></p>
       </details>
 
       <details class="tool" data-section="readback">

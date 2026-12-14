@@ -96,8 +96,18 @@ void shelfhw_radio_sleep(void);
 uint8_t shelfhw_radio_wake(void);   /* AXRADIO_ERR_NOERROR (0) when the receiver is on */
 
 /* Host command input on UART0 RX (PB5). Hub only: on the tag PB5 is the EPD
- * reset line. Polled, there is no interrupt and no buffer beyond the UART's own
- * holding register - the host protocol is line based with a checksum. */
+ * reset line. With SHELF_HOST_RX_ISR=1 (hub build) AX8052 hardware DMA0 drains
+ * U0SHREG into a 256-byte circular descriptor ring in XRAM with zero CPU/ISR
+ * latency, so 460800 baud never overruns even while libmf radio_writefifo /
+ * radio_readfifo hold EA=0 for ~100 us. */
+#ifndef SHELF_HOST_RX_ISR
+#define SHELF_HOST_RX_ISR 0
+#endif
+#if SHELF_HOST_RX_ISR
+void host_uart_baud(uint32_t baud);
+extern volatile uint16_t __xdata host_rx_over;
+extern volatile uint16_t __xdata host_rx_ferr;
+#endif
 void host_rx_init(void);
 int16_t host_rx_getc(void);     /* byte 0..255, or -1 if none waiting */
 

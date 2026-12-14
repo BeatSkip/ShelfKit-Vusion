@@ -6,6 +6,7 @@
 #include <libmf.h>
 
 #include "flash.h"
+#include "img_rx.h"
 #include "pwr.h"
 #include "shelf_config.h"
 #include "rail.h"
@@ -26,9 +27,10 @@
 void extflash_power_up(void)
 {
 #if SHELF_FLASH_POWER_ON
-    pwr_init();
+    uint8_t was_on = pwr_is_on();
     pwr_on();
-    delay(5000);                /* the switched rail and the flash need a moment */
+    if (!was_on)
+        delay(5000);                /* the switched rail and the flash need a moment */
 #endif
 }
 
@@ -36,7 +38,10 @@ void extflash_power_down(void)
 {
 #if SHELF_FLASH_POWER_ON
     if (!RAIL_HOLD()) {
-        pwr_off();              /* battery saver: the rail goes, the flash with it */
+        /* Never cut the shared rail while the panel is open or refreshing: panel_off()
+         * will power it down once the waveform finishes. */
+        if (!img_rx_active())
+            pwr_off();              /* battery saver: the rail goes, the flash with it */
         return;
     }
 #endif

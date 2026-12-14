@@ -40,11 +40,33 @@
 #define SL_T_POLL_RSP       2   /* response to POLL, application payload        */
 #define SL_T_DATA           3   /* initiator -> responder, answered by ACK      */
 #define SL_T_ACK            4   /* automatic response to DATA, no payload       */
+/* Windowed DATA (SL_WINDOW builds, Axsem 1.1.0-63 on): one of several frames the hub sends
+ * back to back without waiting for an ACK each.
+ *   payload[0]  index in the window (bits 5:0) | SL_W_ACK | SL_W_ANY
+ *   payload[1]  window id (a new id starts a new window)
+ *   payload[2..] what an SL_T_DATA would carry, delivered to the application as SL_T_DATA
+ * In order (no SL_W_ANY) a frame is delivered only if it is the next one of its window, so a
+ * lost frame stops the rest (go-back-N). A frame with SL_W_ACK set (the last of the window) is
+ * answered with an SL_T_ACK whose payload is {window id, frames delivered in order}; the
+ * sender starts the next window from there. SL_W_ANY delivers every new frame whatever its
+ * place (multicast firmware chunks, which carry their own offset); nobody acknowledges those. */
+#define SL_T_WDATA          5
+#define SL_W_ACK            0x80
+#define SL_W_ANY            0x40
+#define SL_W_IDX            0x3F
+#define SL_W_HDR            2
 
 #define SL_F_RETRY          0x01    /* this transmission is a retry */
 
 #define SL_HDR_LEN          5
+/* 32 on air for every tag before 1.1.0-63 (and for the Texas / Silabs ports). Axsem builds
+ * with SL_WINDOW set it to 136 in their project: 128-byte image and firmware chunks plus their
+ * opcode header and the window header (2 + 3 + 128 = 133). The
+ * receiver takes any length up to its own maximum, so the server picks the chunk size per tag
+ * from the firmware it reports. */
+#ifndef SL_MAX_PAYLOAD
 #define SL_MAX_PAYLOAD      32
+#endif
 
 #define SL_NODE_HUB         0x0001u
 
@@ -116,12 +138,18 @@ uint8_t sl_init(uint16_t node_id, uint8_t net_id, sl_rx_handler on_rx, sl_done_h
 /* Re-point the hardware address at another id (and net) without re-initialising
  * the radio: used when the tag is given its identity over the air. */
 uint8_t sl_set_local(uint16_t node_id, uint8_t net_id);
+/* The node id the hardware filter currently answers to. */
+uint16_t sl_local(void);
 
 /* Reliable send of one POLL or DATA message to node dst. */
 uint8_t sl_send(uint16_t dst, uint8_t type, const uint8_t __xdata *payload, uint8_t len);
 
 /* One-shot answer to a received request: same sequence number, sent to the requester. */
 uint8_t sl_reply(const struct sl_rx __xdata *to, uint8_t type, const uint8_t __xdata *payload, uint8_t len);
+
+/* One transmission, no response expected, no retry (windowed and multicast frames).
+ * SL_ERR_BUSY while the transmitter is still sending the previous frame: call again. */
+uint8_t sl_send_once(uint16_t dst, uint8_t type, const uint8_t __xdata *payload, uint8_t len);
 
 /* 1 while a request started with sl_send() is still in flight. */
 uint8_t sl_busy(void);

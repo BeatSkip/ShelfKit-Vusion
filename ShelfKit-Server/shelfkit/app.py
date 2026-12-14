@@ -42,6 +42,14 @@ SM_OP_SET_RAIL = 15     # shelfmsg.h: [1] 0 = NFC tap (rail held), 1 = battery s
 # layer answers before the application looks) and ignores it, so the server would record a
 # mode the tag never took: older or unknown firmware is refused instead.
 RAIL_MIN_FW = (1, 1, 0, 62)
+# 128-byte chunks, windowed sends, SM_OP_SET_RADIO and multicast updates (Axsem 1.1.0-63)
+BIG_MIN_FW = (1, 1, 0, 63)
+SM_OP_SET_RADIO = 16
+SM_OP_MC_JOIN, SM_OP_MC_DONE, SM_OP_MC_STATUS, SM_OP_MC_MISS = 17, 18, 19, 20
+
+
+def SM_MC_ADDR(group: int) -> int:
+    return 0xFF00 | (group & 0xFF)
 # What the tag inspector offers. A tag that was never told anything runs on its firmware
 # default, SHELF_POLL_IDLE_S in the tag's shelf_config.h.
 POLL_INTERVALS_S = (60, 300, 1800, 7200)
@@ -53,7 +61,11 @@ POLL_DEFAULT_S = 300
 #   unarm   U<addr>: take a pre-arm back
 #   wait    W<addr><hh>: a one-shot "wait hh*10 s" in one tag's next poll reply
 #   bgshow  the hub keeps answering polls while its own panel refreshes
-HUB_FLAGS = ("dump", "batch", "show", "unarm", "wait", "bgshow")
+HUB_FLAGS = ("dump", "batch", "show", "unarm", "wait", "bgshow", "win", "mc")
+RE_HUB_RADIO = re.compile(r"\bradio=(\d+)")
+RE_HUB_FASTBAUD = re.compile(r"\bfastbaud=(\d+)")
+RE_BAUD_OK = re.compile(r"^(OK baud (\d+)|ERR baud|ERR busy)")
+HUB_FAST_BAUD = 460800
 # What the tag logs when it has handled one (see axsem/label/src/fw_rx.c): "id set 0102"
 # or "id set FAILED, ...". The link-layer ACK only proves the frame arrived.
 RE_ID_RESULT = re.compile(r"id set (\S+)")
@@ -82,6 +94,16 @@ RE_RSP = re.compile(r"^RSP ([0-9a-fA-F]{4,8}) cmd=([0-9a-fA-F]{2})\b")
 #   POLL src=15b3 ... fw=0.0.1-7 avg=50uA life=516d
 RE_POLL_FW = re.compile(r"\bfw=(\d+)\.(\d+)\.(\d+)-(\d+) avg=(\d+)uA life=(\d+)d\b")
 RE_POLL_VDD = re.compile(r"\bvdd=([0-9a-fA-F]{4})\b")
+# 1.1.0-63 polls: the radio profile the tag stores and its flags (SM_PF_*)
+RE_POLL_RADIO = re.compile(r"\bradio=(\d+) pf=([0-9a-fA-F]{2})\b")
+RE_RADIO_OK = re.compile(r"^(OK radio (\d+)|ERR radio|ERR busy)")
+SM_PF_RAIL_OFF, SM_PF_FALLBACK, SM_PF_TAP = 0x01, 0x02, 0x04
+# ... and how the battery holds up (1.1.0-63 extended polls: after a reset, a tap, hourly)
+RE_POLL_LOAD = re.compile(r"\bsag=([0-9a-fA-F]{2}) temp=(-?\d+) esag=([0-9a-fA-F]{2})\b")
+RX_LOAD_A = 0.0095          # the step the receiver puts on the cell when sag= is sampled
+VDD_SETTLE_UP_S = 1800      # readings this soon after a reset are still recovering
+VDD_SETTLE_PUSH_S = 600     # ... and this soon after a transfer
+VDD_MEDIAN_N = 7            # settled readings the shown level is the median of
 # seconds since the tag's boot, as the hub prints it: up=2760s (16 bits: wraps after 18 h)
 RE_POLL_UP = re.compile(r"\bup=(\d+)s\b")
 # the tag's last panel refresh since boot (1.1.0-51+, tap polls): img=<result>/<0.1 s>,
@@ -247,6 +269,7 @@ class Pane:
             "name": self.spec.name,
             "port": self.spec.port,
             "baud": self.spec.baud,
+            "live_baud": worker.live_baud,
             "open": worker.is_open,
             "status": worker.status,
             "dtr": worker.dtr,
@@ -297,6 +320,7 @@ class App:
         # told "data follows"; after cmd=00 it closes its receiver within ~250 ms
         self.rsp_cmd: dict[int, tuple[int, float]] = {}
         self.tag_vdd: dict[int, tuple[int, float]] = {}  # addr -> (raw*256, seen_at)
+        self._vdd_hist: dict[int, deque] = {}            # addr -> (at, raw, uptime) recent
         # addr -> what the tag reported on its last tapped poll: firmware, power, when
         self.tag_fw: dict[int, dict] = {}
         # NFC taps the tags reported: addr -> (last uptime, when), addr -> when last counted
@@ -323,6 +347,9 @@ class App:
         self.store = store                      # shelfkit.store.Store, or None
         self.inkhost = None                     # InkServices AppHost, see start_inkservices()
         self.server_base: str | None = None     # http://<bound address>:<port>, set by make_server
+        self.started_at: float = time.time()
+        self.supervised: bool = False           # True when launched under shelfkit.supervisor
+        self._restart_cb = None                 # registered by shelfkit-server.py
         self.prefs = dict(prefs_mod.DEFAULTS)   # the Settings screen's values
         self.flash = Flasher(self)              # firmware flashing: debugger or bootloader
         self.keys: list[str] = []
@@ -339,6 +366,7 @@ class App:
         self.hubdisp = HubDisplay(self, display_opts)
         self.hubdisp.start()
         self._hb_lock = threading.Lock()        # one heartbeat at a time
+        self._fastbaud_failed: set[str] = set() # panes whose bridge failed fast UART negotiation
         threading.Thread(target=self._heartbeat_loop, name="hub-heartbeat", daemon=True).start()
         if auto_open:
             for key in self.keys:
@@ -395,6 +423,7 @@ class App:
                 "poll_s": row.get("poll_s"),
                 "nfc_url": row.get("nfc_url"),
                 "rail_off": row.get("rail_off"),
+                "radio": row.get("radio"),
             }
         threading.Thread(target=self._restore_label_thumbs, name="restore-thumbs",
                          daemon=True).start()
@@ -454,6 +483,8 @@ class App:
         self._save_setting(prefs_mod.SETTING_KEY, merged)
         if "hub_led" in options:
             threading.Thread(target=self.sync_hub_led, daemon=True).start()
+        if "hub_radio" in options:
+            threading.Thread(target=self.sync_hub_radio, daemon=True).start()
         for key, port in changes.items():
             self._set_pane_port(key, port)
         tag = self.tag_key()
@@ -795,6 +826,7 @@ class App:
         fw_event = None
         fw_store = None
         volt_store = None
+        radio_store = None
         tap = None
         with self.lock:
             pane = self.panes.get(key)
@@ -809,7 +841,7 @@ class App:
                 self.rsp_cmd[rsp_addr] = (rsp_val, time.time())
                 # cmd=01 consumed the pre-arm; cmd=00 says the hub had none either way
                 self._armed.pop(rsp_addr, None)
-                self._air_add(hubhost.air_s(hubhost.POLL_RSP_LEN))
+                self._air_add(hubhost.air_s(hubhost.POLL_RSP_LEN, self._hub_radio()))
             match = RE_POLL.match(text)
             if match:
                 addr = int(match.group(1), 16)
@@ -819,9 +851,33 @@ class App:
                 self.tag_seen[addr] = time.time()
                 fw = RE_POLL_FW.search(text)
                 up_seen = RE_POLL_UP.search(text)
+                flags = RE_POLL_RADIO.search(text)
+                pf_tap = (bool(int(flags.group(2), 16) & SM_PF_TAP)
+                          if flags and RE_POLL_LOAD.search(text) else None)
+                prev_fw = self.tag_fw.get(addr)
                 if self._is_tap(addr, fw is not None,
-                                int(up_seen.group(1)) if up_seen else None, " dup" in text):
+                                int(up_seen.group(1)) if up_seen else None, " dup" in text,
+                                pf_tap=pf_tap):
                     tap = f"{addr:04X}"
+                # the hourly battery report of 1.1.0-63 carries the version too: not news
+                hourly = (pf_tap is False and up_seen is not None
+                          and int(up_seen.group(1)) >= TAP_MIN_UPTIME_S and prev_fw is not None
+                          and fw is not None
+                          and f"{prev_fw['version']}-{prev_fw['build']}"
+                          == f"{fw.group(1)}.{fw.group(2)}.{fw.group(3)}-{fw.group(4)}")
+                load = RE_POLL_LOAD.search(text)
+                if load:
+                    sag, temp, esag = (int(load.group(1), 16), int(load.group(2)),
+                                       int(load.group(3), 16))
+                    meta = self.tag_meta.setdefault(addr, {"alias": None, "notes": None,
+                                                           "row": None, "col": None})
+                    meta["load"] = {
+                        "sag_v": None if sag == 0xFF else round(sag / 256.0, 3),
+                        "r_ohm": None if sag == 0xFF else round(sag / 256.0 / RX_LOAD_A, 1),
+                        "temp_c": None if temp == -128 else temp,
+                        "epd_sag_v": None if esag == 0xFF else round(esag / 256.0, 3),
+                        "at": time.time(),
+                    }
                 if fw:
                     major, minor, patch, build, avg, life = (int(g) for g in fw.groups())
                     up = RE_POLL_UP.search(text)
@@ -831,21 +887,37 @@ class App:
                         "avg_ua": avg, "life_days": life, "at": time.time(),
                         "uptime_s": uptime,
                     }
-                    fw_store = (f"{addr:04X}", self.tag_fw[addr])
+                    fw_store = None if hourly else (f"{addr:04X}", self.tag_fw[addr])
                     img = RE_POLL_IMG.search(text)
                     refresh = ""
                     if img:
                         result = int(img.group(1))
                         refresh = (f", last refresh {REFRESH_RESULT.get(result, result)}"
                                    f" in {int(img.group(2)) / 10:.1f} s")
-                    fw_event = ("firmware", f"{addr:04X}",
+                    fw_event = None if hourly else ("firmware", f"{addr:04X}",
                                 f"{major}.{minor}.{patch}-{build}, avg {avg} uA, ~{life} d"
                                 + (f", up {uptime_text(uptime)}" if uptime is not None else "")
                                 + refresh)
+                radio = RE_POLL_RADIO.search(text)
+                if radio:
+                    profile, flags = int(radio.group(1)), int(radio.group(2), 16)
+                    meta = self.tag_meta.setdefault(addr, {"alias": None, "notes": None,
+                                                           "row": None, "col": None})
+                    rail_off = 1 if flags & SM_PF_RAIL_OFF else 0
+                    if meta.get("radio") != profile or meta.get("rail_off") != rail_off:
+                        radio_store = (f"{addr:04X}", profile, rail_off)
+                    meta["radio"] = profile
+                    meta["rail_off"] = rail_off
+                    meta["radio_fallback"] = bool(flags & SM_PF_FALLBACK)
                 vdd = RE_POLL_VDD.search(text)
                 if vdd:
-                    self.tag_vdd[addr] = (int(vdd.group(1), 16), time.time())
-                    volt_store = (f"{addr:04X}", int(vdd.group(1), 16), time.time())
+                    vraw = int(vdd.group(1), 16)
+                    self.tag_vdd[addr] = (vraw, time.time())
+                    up_now = int(up_seen.group(1)) if up_seen else None
+                    self._vdd_hist.setdefault(addr, deque(maxlen=24)).append(
+                        (time.time(), vraw, up_now))
+                    volt_store = (f"{addr:04X}", vraw, time.time(),
+                                  (load.group(1), load.group(2), load.group(3)) if load else None)
                 counted = addr
                 event = ("sync", f"{addr:04X}", None)
             if RE_BOOTLOADER.match(text):
@@ -871,9 +943,9 @@ class App:
         if hub_booted:
             with self.lock:
                 self._armed.clear()             # a reset hub forgot every pre-arm
+                self._fastbaud_failed.discard(key)
             self._rearm_pending()
-            if not self.prefs.get("hub_led", True):
-                threading.Timer(HEARTBEAT_OPEN_DELAY_S, self.sync_hub_led).start()
+            threading.Timer(HEARTBEAT_OPEN_DELAY_S, self._on_hub_boot).start()
         if event is not None:
             self._event(*event)
         installed = None
@@ -886,8 +958,17 @@ class App:
             if before != now_running:
                 installed = ("installed", hex_id, f"{before} -> {now_running}" if before
                              else f"first report: {now_running}")
+        if radio_store is not None and self.store is not None:
+            self.store.update_tag(radio_store[0], radio=radio_store[1], rail_off=radio_store[2])
         if volt_store is not None and self.store is not None:
-            self.store.add_voltage(*volt_store)     # every reading, for the history chart
+            hex_id, vraw, at, load_fields = volt_store
+            extra = {}
+            if load_fields is not None:
+                sag, temp, esag = int(load_fields[0], 16), int(load_fields[1]), int(load_fields[2], 16)
+                extra = {"sag": None if sag == 0xFF else sag,
+                         "temp": None if temp == -128 else temp,
+                         "esag": None if esag == 0xFF else esag}
+            self.store.add_voltage(hex_id, vraw, at, **extra)   # every reading, for the history chart
         if fw_event is not None:
             self._event(*fw_event)
         if installed is not None:
@@ -902,14 +983,15 @@ class App:
             self._learn_boot_state(key)
 
     def _is_tap(self, addr: int, extended: bool, uptime: int | None, dup: bool,
-                now: float | None = None) -> bool:
+                now: float | None = None, pf_tap: bool | None = None) -> bool:
         """Whether this poll is the tag reporting an NFC tap (see TAP_MIN_UPTIME_S).
-        Called for every poll, under self.lock."""
+        Called for every poll, under self.lock. `pf_tap`: what a 1.1.0-63 tag says itself
+        (SM_PF_TAP), which tells a tap from its hourly report; None for older tags."""
         now = time.time() if now is None else now
         before = self._tap_up.get(addr)
         if uptime is not None:
             self._tap_up[addr] = (uptime, now)
-        if not extended or dup or uptime is None:
+        if not extended or dup or uptime is None or pf_tap is False:
             return False
         # the uptime went back without its 16 bits wrapping: the tag was reset, and this is
         # its boot report (late when the hub missed the first ones)
@@ -931,23 +1013,166 @@ class App:
         except Exception as exc:  # noqa: BLE001 - never take the serial side down
             self._event("tap", hex_id, f"the app's on_tap failed: {exc}"[:200])
 
-    def combined_log(self) -> str:
-        """Both panes' lines merged by arrival time, as one copyable block."""
+    def log_rows(self, pane_filter: str | None = None, grep: str | None = None,
+                 tail: int | None = None, use_regex: bool = False,
+                 after: int | None = None) -> dict:
+        """Filtered log lines across panes, sorted by arrival time.
+
+        Snapshots the deques under self.lock and filters outside it so a caller
+        can never stall the serial reader threads.
+        """
+        import re as _re
+
+        want = (pane_filter or "").strip().lower() or None
+        pattern = None
+        literal = None
+        if grep:
+            if len(grep) > 200:
+                raise ValueError("grep filter is limited to 200 characters")
+            if use_regex:
+                try:
+                    pattern = _re.compile(grep, _re.IGNORECASE)
+                except _re.error:
+                    literal = grep.lower()
+            else:
+                literal = grep.lower()
+
         with self.lock:
-            rows: list[tuple[int, str]] = []
+            raw: list[tuple[int, str, str, str]] = []
+            ports: dict[str, str | None] = {}
+            max_arrival = 0
             for key in self.keys:
                 pane = self.panes[key]
+                ports[pane.spec.name] = pane.spec.port
+                if want and want not in (key.lower(), pane.spec.name.strip().lower()):
+                    continue
                 for _seq, arrival, stamp, text in pane.log:
-                    rows.append((arrival, f"[{stamp} {pane.spec.name}] {text}"))
-            rows.sort(key=lambda row: row[0])  # stable, so equal times keep pane order
-            ports = ", ".join(
-                f"{p.spec.name}={p.spec.port or '?'}" for p in self.panes.values()
-            )
-            header = (
-                f"=== ShelfKit two-port log: {ports} - {len(rows)} lines, "
-                f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ==="
-            )
-        return "\n".join([header, *(line for _arrival, line in rows)])
+                    if arrival > max_arrival:
+                        max_arrival = arrival
+                    raw.append((arrival, stamp, pane.spec.name, text))
+
+        raw.sort(key=lambda row: row[0])
+        rows: list[tuple[int, str, str, str]] = []
+        for row in raw:
+            arrival, _stamp, _name, text = row
+            if after is not None and arrival <= after:
+                continue
+            if pattern is not None and not pattern.search(text):
+                continue
+            if literal is not None and literal not in text.lower():
+                continue
+            rows.append(row)
+        total = len(rows)
+        if tail is not None and tail > 0 and total > tail:
+            rows = rows[-tail:]
+        lines = [f"[{stamp} {name}] {text}" for _a, stamp, name, text in rows]
+        return {
+            "total": total,
+            "returned": len(lines),
+            "last_arrival": max_arrival,
+            "panes": ports,
+            "lines": lines,
+        }
+
+    def combined_log(self, pane_filter: str | None = None, grep: str | None = None,
+                     tail: int | None = None, use_regex: bool = False,
+                     after: int | None = None) -> str:
+        """Both panes' lines merged by arrival time, as one copyable block."""
+        info = self.log_rows(pane_filter=pane_filter, grep=grep, tail=tail,
+                             use_regex=use_regex, after=after)
+        ports = ", ".join(f"{name}={port or '?'}" for name, port in info["panes"].items())
+        header = (
+            f"=== ShelfKit two-port log: {ports} - {info['returned']}"
+            + (f"/{info['total']}" if info["returned"] != info["total"] else "")
+            + f" lines, {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ==="
+        )
+        return "\n".join([header, *info["lines"]])
+
+    def _busy_reasons(self) -> list[str]:
+        reasons: list[str] = []
+        with self.lock:
+            if self.flash.active:
+                reasons.append("wired flash in progress")
+            if self.sending:
+                reasons.append("radio transfer / OTA in progress")
+            if self.dump.get("active"):
+                reasons.append("flash read-back in progress")
+            if self.display_busy:
+                reasons.append("hub display update in progress")
+            mc = getattr(self, "_mc", None)
+            if mc and mc.get("state") not in ("done", "failed"):
+                reasons.append(f"multicast update in progress ({mc.get('state')})")
+            if any(j.get("state") == "running" for j in self.queue):
+                reasons.append("queued job currently running")
+        return reasons
+
+    def admin_status(self) -> dict:
+        """Process-level status for local tooling and the restart supervisor."""
+        import os as _os
+        with self.lock:
+            panes = {
+                key: {
+                    "name": p.spec.name,
+                    "port": p.spec.port,
+                    "baud": p.spec.baud,
+                    "status": p.worker.status,
+                    "open": p.worker.is_open,
+                    "removed": p.removed,
+                }
+                for key, p in self.panes.items()
+            }
+            sending = bool(self.sending)
+            flash_active = bool(self.flash.active)
+            queue_len = len(self.queue)
+        return {
+            "ok": True,
+            "pid": _os.getpid(),
+            "started_at": self.started_at,
+            "uptime_s": round(max(0.0, time.time() - self.started_at), 2),
+            "supervised": bool(self.supervised and self._restart_cb is not None),
+            "sending": sending,
+            "flash_active": flash_active,
+            "busy": self._busy_reasons(),
+            "queue_len": queue_len,
+            "panes": panes,
+        }
+
+    def request_restart(self, force: bool = False) -> tuple[bool, int, dict]:
+        """Request a clean supervisor-managed restart (localhost only, checked in webapp)."""
+        import os as _os
+        from . import supervisor as _sup
+
+        if not (self.supervised and self._restart_cb is not None):
+            return False, 409, {
+                "ok": False,
+                "error": "server is not running under the restart supervisor "
+                         "(start shelfkit-server.py without --no-supervise)",
+            }
+        busy = self._busy_reasons()
+        if busy and not force:
+            return False, 409, {
+                "ok": False,
+                "error": "server is busy (" + "; ".join(busy) + "); wait or pass force=true",
+                "busy": busy,
+            }
+        # Verify Python syntax BEFORE shutting down the running server, so a broken edit
+        # never leaves the user with no server running.
+        server_dir = Path(__file__).resolve().parent.parent
+        errors = _sup.check_syntax(server_dir)
+        if errors:
+            return False, 422, {
+                "ok": False,
+                "error": "refusing to restart: Python syntax errors found",
+                "errors": errors,
+            }
+        self._event("restart", None, "server restart requested")
+        self._restart_cb()
+        return True, 200, {
+            "ok": True,
+            "restarting": True,
+            "pid": _os.getpid(),
+            "started_at": self.started_at,
+        }
 
     # ── state ──────────────────────────────────────────────────────────────
     def hub_key(self) -> str:
@@ -1010,6 +1235,15 @@ class App:
                          if j["addr"] == addr and j["kind"] == "rail"
                          and j["state"] in ("pending", "running")), None),
                     "rail_supported": self.rail_supported(addr)[0],
+                    # the radio profile it stores (from its poll), a change still queued,
+                    # and whether it is on its fallback (profile 0) right now
+                    "radio": meta.get("radio"),
+                    "radio_fallback": meta.get("radio_fallback"),
+                    "radio_pending": next(
+                        (j["params"].get("profile") for j in reversed(self.queue)
+                         if j["addr"] == addr and j["kind"] == "radio"
+                         and j["state"] in ("pending", "running")), None),
+                    "radio_supported": (self._fw_tuple(addr) or ()) >= BIG_MIN_FW,
                     "poll_pending_s": next(
                         (j["params"].get("seconds") for j in reversed(self.queue)
                          if j["addr"] == addr and j["kind"] == "interval"
@@ -1049,6 +1283,8 @@ class App:
                 "prefs": self._prefs_view(),
                 "pi": self.gpio.model,           # shows Settings > Raspberry Pi GPIO
                 "flash": self.flash.info(),
+                "multicast": self.mc_state(),
+                "radio_profiles": {str(k): v[0] for k, v in hubhost.RADIO_PROFILES.items()},
             }
 
     def poll(self, cursors: dict[str, str], event_cursor: int = 0) -> dict:
@@ -1127,6 +1363,7 @@ class App:
             with self.lock:
                 pane.heartbeat = {"state": None, "at": None, "ms": None, "why": None}
                 pane.led_sent = None
+                self._fastbaud_failed.discard(key)
             if self._heartbeat_target(key):
                 threading.Timer(HEARTBEAT_OPEN_DELAY_S, self.heartbeat,
                                 args=(key, "port opened")).start()
@@ -1296,6 +1533,24 @@ class App:
                 if self._wait_line(key, RE_PONG, start, HEARTBEAT_TIMEOUT_S):
                     answered_ms = round((time.monotonic() - sent) * 1000)
                     break
+            # Auto-recovery: if the hub is still at 460800 from an earlier server run, or
+            # reset back to 115200 while we were at 460800, try the other speed before giving up.
+            if answered_ms is None and not self._hub_busy(key) and pane.worker.is_open \
+                    and pane.spec.baud == DEFAULT_BAUD:
+                cur = pane.worker.live_baud
+                alt = (HUB_FAST_BAUD if cur == DEFAULT_BAUD and key not in self._fastbaud_failed
+                       else DEFAULT_BAUD if cur != DEFAULT_BAUD else None)
+                if alt is not None and pane.worker.set_baud(alt):
+                    time.sleep(0.02)
+                    with self.lock:
+                        start = pane.seq
+                    sent = time.monotonic()
+                    if pane.worker.write(b"P\n") and self._wait_line(
+                            key, RE_PONG, start, min(HEARTBEAT_TIMEOUT_S, 0.5)):
+                        answered_ms = round((time.monotonic() - sent) * 1000)
+                        self.note(key, f"# hub UART: reconnected at {alt} baud")
+                    else:
+                        pane.worker.set_baud(pane.spec.baud)
             if answered_ms is None and self._hub_busy(key):
                 with self.lock:                          # not a verdict: try again later
                     pane.heartbeat = dict(pane.heartbeat, state=before)
@@ -1303,6 +1558,7 @@ class App:
             ok = answered_ms is not None
             if ok:
                 self.sync_hub_led(locked=True)
+                self.negotiate_hub_baud(locked=True)
             with self.lock:
                 pane.heartbeat = {"state": "ok" if ok else "fail", "at": time.time(),
                                   "ms": answered_ms, "why": why}
@@ -1345,6 +1601,113 @@ class App:
         finally:
             if not locked:
                 self._hb_lock.release()
+
+    def negotiate_hub_baud(self, locked: bool = False) -> bool:
+        """Auto-negotiate the hub's fast UART speed (460800, 4x) when its banner advertises
+        fastbaud=. Only upgrades a port configured at the default 115200; if the adapter or
+        wiring drops the confirmation PONG, reverts cleanly to 115200 (the hub auto-reverts
+        after 3 s too)."""
+        key = self.hub_key()
+        pane = self.panes.get(key)
+        if pane is None or not pane.worker.is_open or not self._heartbeat_target(key):
+            return False
+        if pane.spec.baud != DEFAULT_BAUD or key in self._fastbaud_failed:
+            return False
+        if not locked and not self._hb_lock.acquire(blocking=False):
+            return False
+        try:
+            if self._hub_busy(key):
+                return False
+            caps = self.hub_capabilities(probe=True)
+            want = caps.get("fastbaud")
+            if not want or want <= DEFAULT_BAUD or want % DEFAULT_BAUD != 0:
+                return False
+            if pane.worker.live_baud == want:
+                return True
+            mult = want // DEFAULT_BAUD
+            with self.lock:
+                start = pane.seq
+            if not pane.worker.write(f"H{mult}\n".encode("ascii")):
+                return False
+            match = self._wait_line(key, RE_BAUD_OK, start, HEARTBEAT_TIMEOUT_S)
+            if match is None or match.group(2) is None:
+                return False                     # ERR busy / older hub: try again later
+            got = int(match.group(2))
+            if not pane.worker.set_baud(got):
+                self._fastbaud_failed.add(key)
+                self.note(key, f"# hub UART: driver refused {got} baud, staying at {pane.spec.baud}")
+                return False
+            time.sleep(0.03)
+            confirmed = False
+            for _ in range(2):
+                with self.lock:
+                    start = pane.seq
+                if pane.worker.write(b"P\n") and self._wait_line(
+                        key, RE_PONG, start, min(HEARTBEAT_TIMEOUT_S, 0.8)):
+                    confirmed = True
+                    break
+            if not confirmed:
+                pane.worker.set_baud(pane.spec.baud)
+                self._fastbaud_failed.add(key)
+                self.note(key, f"# hub UART: no PONG at {got} baud, staying at {pane.spec.baud}")
+                return False
+            self.note(key, f"# hub UART: {got} baud ({mult}x, auto-negotiated)")
+            self._event("hub", None, f"hub UART at {got} baud ({mult}x)")
+            return True
+        finally:
+            if not locked:
+                self._hb_lock.release()
+
+    def _on_hub_boot(self) -> None:
+        """After the hub prints its boot banner: upgrade UART speed first, then restore its
+        radio profile and LED setting in order so commands never overlap a baud switch."""
+        self.negotiate_hub_baud()
+        self.sync_hub_radio()
+        if not self.prefs.get("hub_led", True):
+            self.sync_hub_led()
+
+    def sync_hub_radio(self) -> dict:
+        """Put the hub on the radio profile from Settings (F<hh>) when its banner says it
+        runs another. A hub without profiles (no radio= in the banner) is left alone
+        unless the setting asks for one it cannot run."""
+        want = int(self.prefs.get("hub_radio", 0) or 0)
+        key = self.hub_key()
+        pane = self.panes.get(key)
+        if pane is None or not pane.worker.is_open:
+            return {"ok": False, "error": "no open hub port"}
+        caps = self.hub_capabilities(probe=True)
+        have = caps.get("radio")
+        if have is None:
+            if want:
+                self.note(key, "# hub radio: this hub firmware has no radio profiles - "
+                               "flash 1.1.0-63 or later to leave profile 0")
+            return {"ok": want == 0, "radio": None}
+        if have == want:
+            return {"ok": True, "radio": have}
+        for _ in range(20):                  # a transfer may hold the radio: wait for it
+            if not self._hub_busy(key):
+                break
+            time.sleep(1.0)
+        with self._hb_lock:
+            with self.lock:
+                start = pane.seq
+            if not pane.worker.write(f"F{want:02X}\n".encode("ascii")):
+                return {"ok": False, "error": "port closed"}
+            match = self._wait_line(key, RE_RADIO_OK, start, HEARTBEAT_TIMEOUT_S)
+        if match is None or match.group(2) is None:
+            answer = match.group(1) if match else "no answer"
+            self.note(key, f"# hub radio: could not switch to profile {want} ({answer})")
+            return {"ok": False, "error": answer}
+        got = int(match.group(2))
+        with self.lock:
+            seen = self._caps_seen.get(key)
+            if seen is not None:
+                seen["radio"] = got          # the banner is not printed again
+            self._armed.clear()              # pre-arms went with the old radio setup
+            self.status = f"hub now on radio profile {got}"
+        self._event("radio", None, f"hub on profile {got}: "
+                    + hubhost.RADIO_PROFILES.get(got, ("?",))[0])
+        return {"ok": True, "radio": got}
 
     def _heartbeat_loop(self) -> None:
         """Check the hub again when it has been quiet for a while, or did not answer."""
@@ -1455,6 +1818,8 @@ class App:
                 f"{'asserted' if self.boot_state else 'released'} so the firmware runs",
             )
 
+        if pane.worker.live_baud != pane.spec.baud:
+            pane.worker.set_baud(pane.spec.baud)      # catch the 115200 boot banner cleanly
         pane.worker.set_line("rts", True)
         self.note(key, f"# reset pulsed ({int(RESET_PULSE_S * 1000)} ms)")
         threading.Timer(RESET_PULSE_S, self._release_reset, args=(key,)).start()
@@ -1501,6 +1866,8 @@ class App:
         pane = self.panes.get(key)
         if pane is None or not pane.worker.is_open:
             return
+        if pane.worker.live_baud != pane.spec.baud:
+            pane.worker.set_baud(pane.spec.baud)      # catch the 115200 boot banner cleanly
         pane.worker.set_line("rts", True)
         self.note(key, "# reset pulsed again")
         threading.Timer(RESET_PULSE_S, self._release_reset, args=(key,)).start()
@@ -1663,7 +2030,8 @@ class App:
     def _flash_worker(self, key: str, addr: int, image: bytes, name: str, cancel) -> None:
         from . import firmware
 
-        total = 2 + (len(image) + firmware.SM_FW_CHUNK - 1) // firmware.SM_FW_CHUNK
+        chunk = firmware.SM_FW_CHUNK_BIG if self._big(addr) else firmware.SM_FW_CHUNK
+        total = 2 + (len(image) + chunk - 1) // chunk
         ok = False
         try:
             if not self._ping_hub(key, cancel):
@@ -1677,10 +2045,12 @@ class App:
             # BEGIN still goes alone, followed by the erase settle.
             caps = self.hub_capabilities(probe=True)
             step = hubhost.BATCH_FRAMES if caps.get("batch") else 1
+            if self._big(addr):
+                step = 32       # windows of up to 8 big frames, see _send_window
             self.note(key, f"# firmware {name}: {len(image)} B, {total} frames -> {addr:04X}"
                       + (f", {step} per command" if step > 1 else ""))
             started = time.time()
-            payloads = list(firmware.frames(image))
+            payloads = list(firmware.frames(image, chunk))
             index = 0
             while index < len(payloads):
                 group = payloads[index:index + (1 if index == 0 else step)]
@@ -1732,7 +2102,245 @@ class App:
                 self.progress = ""
                 self.status = ("firmware sent, the tag is flashing it" if ok
                                else "firmware not sent - see the log")
+                more = any(j["addr"] == addr and j["state"] == "pending" for j in self.queue)
+            if ok and not more:
+                self._unarm(addr)               # drop any pre-arm a retry left behind
             self._event("ok" if ok else "fail", f"{addr:04X}", name)
+
+    # ── multicast firmware update (1.1.0-63, shelfmsg.h SM_OP_MC_*) ──────────
+    MC_GROUP = 1
+    MC_LEAD_S = 60.0            # slack past the slowest target's poll interval
+    MC_MAX_DELAY_S = 6500.0     # JOIN carries the delay in 0.1 s, 16 bits
+
+    def mc_supported(self, addr: int) -> tuple[bool, str | None]:
+        have = self._fw_tuple(addr)
+        if have is None:
+            return False, "its firmware version is not known yet"
+        if have < BIG_MIN_FW:
+            return False, "it runs firmware older than 1.1.0-63"
+        return True, None
+
+    def mc_update(self, addrs, path: str) -> dict:
+        """Send one firmware image to several tags at once.
+
+        Each tag is told at its next check-in (JOIN, a queued job) when the broadcast
+        starts and how long to listen; it erases its update area and sleeps. At that time
+        the hub sends every chunk once to the group address, nobody acknowledges. Then
+        each tag is asked at its next check-in which chunks it missed (STATUS -> MISS),
+        gets those one by one, and FW_END: it checks the CRC and installs the update.
+        """
+        from . import firmware
+
+        if getattr(self, "_mc", None) and self._mc.get("state") not in ("done", "failed"):
+            return {"ok": False, "error": "a multicast update is already running"}
+        try:
+            image, _entry = firmware.check_image(Path(path))
+        except firmware.ImageError as exc:
+            return {"ok": False, "error": str(exc)}
+        caps = self.hub_capabilities(probe=True)
+        if not caps.get("mc"):
+            return {"ok": False, "error": "the hub firmware cannot multicast (needs 1.1.0-63)"}
+        targets, skipped = [], []
+        for value in addrs or []:
+            try:
+                addr = int(value, 16) if isinstance(value, str) else int(value)
+            except (TypeError, ValueError):
+                continue
+            ok, why = self.mc_supported(addr)
+            (targets.append(addr) if ok else skipped.append(f"{addr:04X}: {why}"))
+        if not targets:
+            return {"ok": False, "error": "no tag can take a multicast update",
+                    "skipped": skipped}
+        csize = firmware.SM_FW_CHUNK_BIG
+        payloads = list(firmware.frames(image, csize))
+        chunks = payloads[1:-1]
+        profile = self._hub_radio()
+        # the broadcast itself, with the hub's gaps, twice over for safety
+        send_s = sum(hubhost.air_s(len(c) + hubhost.W_HDR, profile) + 0.02 for c in chunks)
+        window = int(min(255, max(30, 2 * send_s + 20)))
+        slowest = max(((self.tag_meta.get(a) or {}).get("poll_s") or POLL_DEFAULT_S)
+                      for a in targets)
+        delay = min(self.MC_MAX_DELAY_S, slowest + self.MC_LEAD_S)
+        start_at = time.time() + delay
+        self._mc = {
+            "state": "joining", "name": Path(path).name, "image": image, "csize": csize,
+            "chunks": chunks, "end": payloads[-1], "crc": firmware.crc16(image),
+            "group": self.MC_GROUP, "start_at": start_at, "window_s": window,
+            "targets": {f"{a:04X}": "waiting" for a in targets}, "skipped": skipped,
+            "cancel": threading.Event(),
+        }
+        for addr in targets:
+            self.enqueue("mcjoin", addr, f"multicast update {Path(path).name}: join")
+        threading.Thread(target=self._mc_worker, name="mc-update", daemon=True).start()
+        self._event("flash", None, f"multicast {Path(path).name} to {len(targets)} tag(s) "
+                    f"in {int(delay)} s, window {window} s")
+        return {"ok": True, "targets": [f"{a:04X}" for a in targets], "skipped": skipped,
+                "start_in_s": int(delay), "window_s": window, "chunks": len(chunks)}
+
+    def mc_state(self) -> dict | None:
+        mc = getattr(self, "_mc", None)
+        if not mc:
+            return None
+        return {"state": mc["state"], "name": mc["name"], "targets": dict(mc["targets"]),
+                "skipped": list(mc["skipped"]), "window_s": mc["window_s"],
+                "start_in_s": max(0, int(mc["start_at"] - time.time())),
+                "chunks": len(mc["chunks"])}
+
+    def mc_cancel(self) -> dict:
+        mc = getattr(self, "_mc", None)
+        if not mc or mc["state"] in ("done", "failed"):
+            return {"ok": False, "error": "no multicast update is running"}
+        mc["cancel"].set()
+        mc["state"] = "failed"
+        with self.lock:
+            for job in self.queue:
+                if job["state"] == "pending" and job["kind"] in ("mcjoin", "mcrepair"):
+                    job["state"] = "cancelled"
+        return {"ok": True}
+
+    def _mc_join(self, addr: int) -> dict:
+        mc = getattr(self, "_mc", None)
+        hex_code = f"{addr:04X}"
+        if not mc or mc["state"] != "joining" or hex_code not in mc["targets"]:
+            return {"ok": False, "error": "no multicast update is waiting for this tag"}
+        delay_ds = int((mc["start_at"] - time.time()) * 10)
+        if delay_ds < 50:
+            mc["targets"][hex_code] = "missed"
+            return {"ok": False, "error": "it checked in too late for the broadcast: "
+                                          "send it the firmware on its own"}
+        image = mc["image"]
+        frame = bytes([SM_OP_MC_JOIN, mc["group"], delay_ds & 0xFF, delay_ds >> 8,
+                       mc["window_s"], len(image) & 0xFF, len(image) >> 8,
+                       mc["crc"] & 0xFF, mc["crc"] >> 8, mc["csize"]])
+        key = self.hub_key()
+        cancel = threading.Event()
+        if not self._ping_hub(key, cancel):
+            return {"ok": False, "error": "the hub did not answer P"}
+        if not self._send_frame(key, addr, frame, cancel):
+            return {"ok": False, "error": "the tag did not acknowledge the join"}
+        mc["targets"][hex_code] = "joined"
+        self.note(key, f"# {hex_code} joined the multicast update, listens in {delay_ds / 10:.0f} s")
+        return {"ok": True}
+
+    def _mc_worker(self) -> None:
+        mc = self._mc
+        cancel = mc["cancel"]
+        key = self.hub_key()
+        if cancel.wait(max(0.0, mc["start_at"] - time.time()) + 1.0):
+            return
+        joined = [h for h, st in mc["targets"].items() if st == "joined"]
+        with self.lock:
+            for job in self.queue:          # too late now: the broadcast is starting
+                if job["state"] == "pending" and job["kind"] == "mcjoin":
+                    job["state"] = "failed"
+                    job["error"] = "checked in after the broadcast started"
+            for h, st in mc["targets"].items():
+                if st == "waiting":
+                    mc["targets"][h] = "missed"
+        if not joined:
+            mc["state"] = "failed"
+            self.note(key, "# multicast: no tag joined, nothing sent")
+            return
+        # the hub must be free: wait out a transfer that is still running (the tags listen
+        # for the whole window, which has slack for this)
+        end = time.time() + mc["window_s"] / 2
+        while True:
+            with self.lock:
+                if not self.sending:
+                    self.sending = True
+                    self.send_to = SM_MC_ADDR(mc["group"])
+                    self.status = f"multicast {mc['name']} to {len(joined)} tag(s) ..."
+                    break
+            if time.time() > end or cancel.wait(0.5):
+                mc["state"] = "failed"
+                self.note(key, "# multicast: the hub stayed busy, broadcast not sent")
+                return
+        mc["state"] = "sending"
+        group_addr = SM_MC_ADDR(mc["group"])
+        sent = 0
+        try:
+            chunks = mc["chunks"]
+            pos = 0
+            win = 0
+            while pos < len(chunks) and not cancel.is_set():
+                group = hubhost.batch_groups(chunks[pos:], extra=hubhost.W_HDR)[0]
+                win = (win + 1) & 0xFF
+                if self._mc_line(key, group_addr, group, win):
+                    sent += len(group)
+                pos += len(group)
+                with self.lock:
+                    self.progress = f"{pos}/{len(chunks)}"
+            for _ in range(2):              # DONE: back to polling (the window would do it too)
+                win = (win + 1) & 0xFF
+                self._mc_line(key, group_addr, [bytes([SM_OP_MC_DONE])], win)
+        finally:
+            with self.lock:
+                self.sending = False
+                self.send_to = None
+                self.progress = ""
+                self.status = f"multicast sent ({sent}/{len(mc['chunks'])} chunks)"
+        self.note(key, f"# multicast: {sent}/{len(mc['chunks'])} chunks broadcast, "
+                       f"asking {len(joined)} tag(s) for what they missed")
+        mc["state"] = "repairing"
+        for hex_code in joined:
+            mc["targets"][hex_code] = "repair"
+            self.enqueue("mcrepair", int(hex_code, 16), f"multicast update {mc['name']}: repair")
+
+    def _mc_line(self, key: str, group_addr: int, frames: list, win: int) -> bool:
+        pane = self.panes[key]
+        line = (hubhost.build_window_line("M", group_addr, frames, win, any_order=True)
+                + "\n").encode("ascii")
+        for _ in range(3):
+            with self.lock:
+                start = pane.seq
+            if not pane.worker.write(line):
+                return False
+            match = self._wait_line(key, hubhost.RE_SENT, start, hubhost.CMD_TIMEOUT_S)
+            if match is not None and int(match.group(1), 16) == group_addr \
+                    and match.group(2) == "ok":
+                self._air_for([bytes(hubhost.W_HDR) + bytes(f) for f in frames], 1)
+                return True
+            time.sleep(0.3)
+        return False
+
+    def _mc_repair(self, addr: int) -> dict:
+        mc = getattr(self, "_mc", None)
+        hex_code = f"{addr:04X}"
+        if not mc or hex_code not in mc["targets"]:
+            return {"ok": False, "error": "no multicast update for this tag"}
+        key = self.hub_key()
+        pane = self.panes[key]
+        cancel = threading.Event()
+        if not self._ping_hub(key, cancel):
+            return {"ok": False, "error": "the hub did not answer P"}
+        pattern = re.compile(rf"^DATA src={hex_code}\b.*\bmiss=([0-9a-fA-F]*)", re.I)
+        with self.lock:
+            start = pane.seq
+        if not self._send_frame(key, addr, bytes([SM_OP_MC_STATUS]), cancel):
+            return {"ok": False, "error": "the tag did not acknowledge STATUS"}
+        match = self._wait_line(key, pattern, start, 5.0)
+        if match is None:
+            return {"ok": False, "error": "no MISS report from the tag"}
+        report = bytes.fromhex(match.group(1))
+        count = report[0] | (report[1] << 8) if len(report) >= 3 else 0
+        if count == 0 or count != len(mc["chunks"]):
+            mc["targets"][hex_code] = "lost"
+            return {"ok": False, "error": "the tag holds no multicast data (it missed the "
+                                          "join or restarted): send it the firmware on its own"}
+        bitmap = report[3:]
+        missing = [i for i in range(count) if i // 8 < len(bitmap) and bitmap[i // 8] >> (i % 8) & 1]
+        self.note(key, f"# {hex_code}: {count - len(missing)}/{count} chunks from the broadcast, "
+                       f"{len(missing)} to repair")
+        frames = [mc["chunks"][i] for i in missing] + [mc["end"]]
+        if not self._send_batch(key, addr, frames, cancel, 60.0):
+            mc["targets"][hex_code] = "repair failed"
+            return {"ok": False, "error": f"repair stopped ({self.last_answer})"}
+        mc["targets"][hex_code] = "installed"
+        if all(st in ("installed", "missed", "lost", "repair failed")
+               for st in mc["targets"].values()):
+            mc["state"] = "done"
+        self._event("ok", hex_code, f"multicast {mc['name']}: {len(missing)} repaired, installing")
+        return {"ok": True}
 
     # ── forgetting tags ─────────────────────────────────────────────────────
     def forget_tags(self, addrs, not_seen_for: float | None = None) -> dict:
@@ -1792,6 +2400,10 @@ class App:
                 caps = {"key": pane.key, "banner": line.strip()}
                 for flag in HUB_FLAGS:
                     caps[flag] = f"{flag}=1" in line
+                radio = RE_HUB_RADIO.search(line)
+                caps["radio"] = int(radio.group(1)) if radio else None
+                fastbaud = RE_HUB_FASTBAUD.search(line)
+                caps["fastbaud"] = int(fastbaud.group(1)) if fastbaud else None
                 # remembered: the banner scrolls out of the log, the hub stays the same
                 # (a reset or a reflash prints a new one, which replaces this)
                 self._caps_seen[pane.key] = caps
@@ -2067,6 +2679,30 @@ class App:
         self._event("interval", hex_code, f"{seconds} s")
         return {"ok": True, "id": hex_code, "seconds": seconds}
 
+    def _fw_tuple(self, addr: int) -> tuple | None:
+        info = self.tag_fw.get(addr)
+        if info is None:
+            return None
+        try:
+            return tuple(int(x) for x in str(info["version"]).split(".")) + (int(info["build"]),)
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def _big(self, addr: int) -> bool:
+        """128-byte chunks and windowed sends: the tag runs 1.1.0-63 or later and the hub
+        advertises win=1 (a frame over 32 bytes would be refused by an older one)."""
+        have = self._fw_tuple(addr)
+        return (have is not None and have >= BIG_MIN_FW
+                and bool(self.hub_capabilities().get("win")))
+
+    def _frames_for(self, addr: int, frames: list) -> list:
+        """A transfer's frames in the chunk size this tag takes."""
+        return hubhost.rechunk(frames, hubhost.BIG_CHUNK) if self._big(addr) else list(frames)
+
+    def _heavy(self, frames) -> bool:
+        """A raw photo or a firmware image: runs alone (see MAX_SESSIONS)."""
+        return sum(len(f) for f in frames) > self.HEAVY_BYTES
+
     def rail_supported(self, addr: int) -> tuple[bool, str | None]:
         """(the tag's firmware takes SM_OP_SET_RAIL, or why not)."""
         info = self.tag_fw.get(addr)
@@ -2131,6 +2767,55 @@ class App:
         off = mode == "off"
         label = "battery saver (rail off)" if off else "NFC tap (rail held)"
         return self.enqueue("rail", addr, label, off=off)
+
+    def set_tag_radio(self, addr: int, profile) -> dict:
+        """Store a radio profile in the tag (SM_OP_SET_RADIO). It is sent on the hub's
+        current profile; the tag restarts into the new one after the ACK. Until the hub
+        moves too, the tag finds it again through its fallback (every 6 missed polls it
+        tries profile 0, then its own)."""
+        profile = int(profile)
+        if self._fw_tuple(addr) is None or self._fw_tuple(addr) < BIG_MIN_FW:
+            return {"ok": False, "error": f"{addr:04X}: radio profiles need 1.1.0-63 or later"}
+        key = self.hub_key()
+        pane = self.panes.get(key)
+        if pane is None or not pane.worker.is_open:
+            return {"ok": False, "error": "no open hub port"}
+        cancel = threading.Event()
+        if not self._ping_hub(key, cancel):
+            return {"ok": False, "error": "the hub did not answer P"}
+        if not self._send_frame(key, addr, bytes([SM_OP_SET_RADIO, profile]), cancel):
+            return {"ok": False, "error": "the tag did not acknowledge"}
+        hex_code = f"{addr:04X}"
+        with self.lock:
+            meta = self.tag_meta.setdefault(addr, {"alias": None, "notes": None,
+                                                   "row": None, "col": None})
+            meta["radio"] = profile
+            self.status = f"{hex_code} now keeps radio profile {profile}"
+        if self.store is not None:
+            self.store.update_tag(hex_code, radio=profile)
+        self._event("radio", hex_code, f"profile {profile}")
+        return {"ok": True, "id": hex_code, "profile": profile}
+
+    def queue_tag_radio(self, addr: int, profile) -> dict:
+        try:
+            profile = int(profile)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "the profile must be a number"}
+        if profile not in hubhost.RADIO_PROFILES:
+            return {"ok": False, "error": f"unknown radio profile {profile}"}
+        if self._fw_tuple(addr) is None or self._fw_tuple(addr) < BIG_MIN_FW:
+            return {"ok": False, "error": f"{addr:04X}: radio profiles need 1.1.0-63 or later"}
+        label = f"radio profile {profile}: {hubhost.RADIO_PROFILES[profile][0]}"
+        return self.enqueue("radio", addr, label, profile=profile)
+
+    def queue_radio_all(self, profile) -> dict:
+        """Queue a profile for every known tag that can take one; list the rest."""
+        queued, skipped = [], []
+        for addr in sorted(self.tag_seen):
+            result = self.queue_tag_radio(addr, profile)
+            (skipped if result.get("ok") is False or result.get("error") else queued).append(
+                f"{addr:04X}")
+        return {"ok": bool(queued), "queued": queued, "skipped": skipped}
 
     def queue_poll_interval(self, addr: int, seconds) -> dict:
         """Queue an interval change for the tag's next check-in (it only listens then)."""
@@ -2266,14 +2951,35 @@ class App:
         return {**info, "age": round(now - info["at"], 1)}
 
     def _vdd_of(self, addr: int, now: float) -> dict | None:
-        """The last reported supply voltage, or None if none has arrived yet."""
+        """The battery level, or None if no reading has arrived yet.
+
+        A coin cell reads low for a while after a load: up to 350 mV right after a reset
+        or an update, some 20 mV after a panel refresh, recovering over 5-30 minutes. So
+        the level shown is the median of the last settled readings (up 30 min since the
+        reset, 10 min since a transfer); until there is one, the newest, marked settling.
+        `last` is always the newest reading as it came."""
         pair = self.tag_vdd.get(addr)
         if pair is None:
             return None
         raw, seen_at = pair
-        volts = round(raw / 256.0, 2)
-        return {"raw": raw, "volts": volts, "percent": battery_percent(volts),
-                "age": round(now - seen_at, 1)}
+        pushed = (self.tag_push.get(addr) or (None, 0.0))[1] or 0.0
+        settled = [r for at, r, up in self._vdd_hist.get(addr, ())
+                   if (up is None or up >= VDD_SETTLE_UP_S) and at - pushed >= VDD_SETTLE_PUSH_S
+                   and now - at < 4 * 3600]
+        settling = not settled
+        if settled:
+            pick = sorted(settled[-VDD_MEDIAN_N:])
+            shown = pick[len(pick) // 2]
+        else:
+            shown = raw
+        volts = round(shown / 256.0, 2)
+        out = {"raw": shown, "volts": volts, "percent": battery_percent(volts),
+               "age": round(now - seen_at, 1), "settling": settling,
+               "last": round(raw / 256.0, 3)}
+        load = (self.tag_meta.get(addr) or {}).get("load")
+        if load:
+            out["load"] = dict(load, age=round(now - load["at"], 1))
+        return out
 
     def _rename_tag(self, old: int, new: int) -> None:
         """Re-key every in-memory table and the stored row after an assignment."""
@@ -2388,6 +3094,7 @@ class App:
     YIELD_WINDOW_S = 1.5    # a tag is listening this long after its poll
     MAX_SESSIONS = 3        # transfers in flight at once (compressed labels)
     HEAVY_FRAMES = 100      # a transfer longer than this (raw photo, firmware) runs alone
+    HEAVY_BYTES = 3200      # the same in bytes, so 128-byte chunks are judged alike
     SESSION_WINDOW_S = 12.0 # how long a joining tag's frame may be retried before it is deferred
     ADMIT_POLL_S = 0.05     # how often a waiting scheduler looks for a tag that just polled
 
@@ -2406,7 +3113,7 @@ class App:
                 reply = self.rsp_cmd.get(j["addr"])
                 if reply and reply[0] == 0 and now - reply[1] < 3.0:
                     continue            # told "nothing queued": its receiver is closing
-                if len(j["params"]["staged"][0]) > self.HEAVY_FRAMES:
+                if self._heavy(j["params"]["staged"][0]):
                     continue
                 job = j
                 break
@@ -2416,7 +3123,7 @@ class App:
             job["in_session"] = True
         self._job_started(job)
         addr = job["addr"]
-        frames = list(job["params"]["staged"][0])
+        frames = self._frames_for(addr, job["params"]["staged"][0])
         if not frames:
             self._session_fail(job, "no frames")
             return None
@@ -2504,22 +3211,32 @@ class App:
             while self._air and now - self._air[0][0] > 3600:
                 self._air.popleft()
 
+    def _hub_radio(self) -> int:
+        """The radio profile the hub last said it runs (0 for a hub without profiles)."""
+        seen = self._caps_seen.get(self.hub_key()) or {}
+        return seen.get("radio") or 0
+
     def airtime(self) -> dict:
-        """The hub's estimated transmission time over the last hour, against the 1 % of the
-        868.0-868.6 MHz sub-band (36 s per hour)."""
+        """The hub's estimated transmission time over the last hour, against the duty cycle
+        of its profile's sub-band (1 % of 868.0-868.6 MHz = 36 s per hour on profile 0)."""
         now = time.time()
+        profile = self._hub_radio()
+        budget = hubhost.duty_budget_s(profile)
         with self.lock:
             total = sum(sec for at, sec in self._air if now - at <= 3600)
             armed = len(self._armed)
-        return {"last_hour_s": round(total, 2), "budget_s": hubhost.DUTY_BUDGET_S,
-                "percent": round(100 * total / hubhost.DUTY_BUDGET_S, 1), "armed": armed}
+        return {"last_hour_s": round(total, 2), "budget_s": budget,
+                "percent": round(100 * total / budget, 1), "armed": armed,
+                "radio": profile, "radio_label": hubhost.RADIO_PROFILES[profile][0],
+                "radio_want": int(self.prefs.get("hub_radio", 0) or 0)}
 
     def _air_for(self, payloads: list[bytes], attempts: int) -> None:
         """Book a command's frames: each once, plus the extra attempts the hub reported."""
         if not payloads:
             return
-        extra = max(0, attempts - 1) * hubhost.air_s(len(payloads[0]))
-        self._air_add(sum(hubhost.air_s(len(p)) for p in payloads) + extra)
+        profile = self._hub_radio()
+        extra = max(0, attempts - 1) * hubhost.air_s(len(payloads[0]), profile)
+        self._air_add(sum(hubhost.air_s(len(p), profile) for p in payloads) + extra)
 
     def _unarm(self, addr: int) -> None:
         """Take a pre-arm back (hub firmware with U); without it the arm just runs out."""
@@ -2590,6 +3307,8 @@ class App:
     def _send_batch(self, key: str, addr: int, frames: list[bytes], cancel,
                     window: float | None = None) -> bool:
         """Several DATA frames in one 'B' line: one SENT answer for the batch."""
+        if self._big(addr):
+            return self._send_window(key, addr, frames, cancel, window)
         pane = self.panes[key]
         line = (hubhost.build_batch_line(addr, frames) + "\n").encode("ascii")
         end = time.monotonic() + (window or hubhost.CMD_RETRY_WINDOW_S)
@@ -2622,6 +3341,49 @@ class App:
             if cancel.wait(hubhost.BATCH_RETRY_S):
                 return False
         return False
+
+    def _send_window(self, key: str, addr: int, frames: list[bytes], cancel,
+                     window: float | None = None) -> bool:
+        """The frames as 'N' windows (1.1.0-63): the hub sends a window back to back and only
+        its last frame waits for an ACK, which says how many arrived in order. The next
+        window starts from there (go-back-N)."""
+        pane = self.panes[key]
+        span = window or hubhost.CMD_RETRY_WINDOW_S
+        end = time.monotonic() + span
+        self.last_answer = None
+        pos = 0
+        attempt = 0
+        while pos < len(frames):
+            if cancel.is_set() or time.monotonic() >= end:
+                return False
+            group = hubhost.batch_groups(frames[pos:], extra=hubhost.W_HDR)[0]
+            self._win_id = (getattr(self, "_win_id", 0) + 1) & 0xFF
+            line = (hubhost.build_window_line("N", addr, group, self._win_id) + "\n").encode("ascii")
+            if attempt:
+                self._prearm(addr)          # see _send_batch
+            with self.lock:
+                start = pane.seq
+            if not pane.worker.write(line):
+                self.last_answer = "port closed"
+                return False
+            match = self._wait_line(key, hubhost.RE_SENT, start, hubhost.CMD_TIMEOUT_S)
+            count = 0
+            if match is not None:
+                self.last_answer = match.group(2)
+                if int(match.group(1), 16) == addr and self.last_answer == "ok":
+                    count = min(int(match.group(4) or 0), len(group))
+                    self._air_for(group, int(match.group(3)))
+            else:
+                self.last_answer = "no answer"
+            if count:
+                pos += count
+                attempt = 0
+                end = time.monotonic() + span      # progress: the window starts again
+                continue
+            attempt += 1
+            if cancel.wait(hubhost.BATCH_RETRY_S):
+                return False
+        return True
 
     def _send_frame(self, key: str, addr: int, payload: bytes, cancel,
                     window: float | None = None) -> bool:
@@ -2721,7 +3483,7 @@ class App:
                 except Exception as exc:  # noqa: BLE001 - report at click time
                     return {"ok": False, "error": f"cannot prepare the image: {exc}"}
             replaced = []
-            if kind in ("interval", "nfc", "rail"):
+            if kind in ("interval", "nfc", "rail", "radio"):
                 # only the newest choice matters: drop one that is still waiting
                 replaced += [j for j in self.queue
                              if j["addr"] == addr and j["state"] == "pending" and j["kind"] == kind]
@@ -3059,6 +3821,15 @@ class App:
             elif kind == "interval":
                 finished = self.set_poll_interval(addr, params.get("seconds"))
                 ok, error = bool(finished.get("ok")), finished.get("error")
+            elif kind == "mcjoin":
+                finished = self._mc_join(addr)
+                ok, error = bool(finished.get("ok")), finished.get("error")
+            elif kind == "mcrepair":
+                finished = self._mc_repair(addr)
+                ok, error = bool(finished.get("ok")), finished.get("error")
+            elif kind == "radio":
+                finished = self.set_tag_radio(addr, params.get("profile"))
+                ok, error = bool(finished.get("ok")), finished.get("error")
             elif kind == "rail":
                 finished = self.set_rail_mode(addr, params.get("off"))
                 ok, error = bool(finished.get("ok")), finished.get("error")
@@ -3217,9 +3988,11 @@ class App:
             # (_send_frame / _send_batch), and so does a deferred job.
             caps = self.hub_capabilities(probe=True)
             step = hubhost.BATCH_FRAMES if caps.get("batch") else 1
+            frames = self._frames_for(addr, frames)
             self.note(
                 key,
                 f"# {len(frames)} DATA frames to send"
+                + (" (128-byte chunks, windowed)" if self._big(addr) else "")
                 + (f", {step} per command" if step > 1 else " (hub does not batch)"),
             )
             # Let the tag settle into receive after its poll before the first frame:
@@ -3228,7 +4001,7 @@ class App:
                 return
             if not frames:
                 return
-            heavy = len(frames) > self.HEAVY_FRAMES
+            heavy = self._heavy(frames)
             if heavy:
                 # a long transfer ties the hub up: other tags polling meanwhile would be
                 # told "data follows" and listen for nothing (re-armed when it is over)
@@ -3326,6 +4099,9 @@ class App:
                 self.send_to = None
                 self.progress = ""
                 self.status = "image sent" if ok else "not sent - see the log"
+                more = any(j["addr"] == addr and j["state"] == "pending" for j in self.queue)
+            if ok and not more:
+                self._unarm(addr)               # drop any pre-arm a retry left behind
             if self.store is not None:
                 # Durable: the Fleet row and its thumbnail survive a restart.
                 try:

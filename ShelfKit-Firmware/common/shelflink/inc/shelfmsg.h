@@ -46,6 +46,19 @@
 #define SM_POLL_IMG_ST      15      /* EPD_BUSY_*: 0 none, 1 done, 2 timeout; 0xFF = no image yet */
 #define SM_POLL_IMG_DS_LO   16      /* how long that refresh took, in 0.1 s */
 #define SM_POLL_IMG_DS_HI   17
+/* From 1.1.0-63 (len SM_POLL_EXT3_LEN): the stored radio profile and settings. */
+#define SM_POLL_EXT3_LEN    20
+#define SM_POLL_RADIO       18      /* radio profile stored on the tag (shelfradio.h) */
+#define SM_POLL_FLAGS       19      /* SM_PF_* */
+#define SM_PF_RAIL_OFF      0x01    /* battery saver (SM_OP_SET_RAIL) */
+#define SM_PF_FALLBACK      0x02    /* polling on profile 0 because the stored one lost the hub */
+#define SM_PF_TAP           0x04    /* an NFC tap started this poll (else a reset or the hourly report) */
+/* Also from 1.1.0-63 (len SM_POLL_EXT4_LEN): how the battery holds up under load.
+ * The extended poll is sent after a reset, on a tap and once an hour. */
+#define SM_POLL_EXT4_LEN    23
+#define SM_POLL_SAG         20      /* rested VDD minus VDD with the receiver on (~10 mA), 1/256 V; FF = none */
+#define SM_POLL_TEMP        21      /* die temperature, whole degrees C, signed; 0x80 = none */
+#define SM_POLL_EPD_SAG     22      /* rested VDD minus VDD 5 s into the last panel refresh, 1/256 V; FF = none */
 
 #define SM_RSP_LEN          3
 #define SM_RSP_CMD          0
@@ -206,5 +219,47 @@
 #define SM_OP_SET_RAIL      15
 #define SM_RAIL_HOLD        0
 #define SM_RAIL_OFF         1
+
+/*
+ * Radio profile (hub -> tag), one DATA frame: [0] SM_OP_SET_RADIO, [1] profile (shelfradio.h)
+ *
+ * Stored in the configuration record next to the interval and the rail policy. A change makes
+ * the tag restart into the new profile a moment after the ACK. A tag that then misses
+ * SM_RADIO_FALLBACK_FAILS polls in a row switches to profile 0 (868.3 MHz, the original
+ * format) until it hears a hub there, and back again after as many misses on profile 0, so
+ * it can't be lost by a hub that didn't follow (or moved later). A factory reset forgets it.
+ * Axsem tags from 1.1.0-63 on.
+ */
+#define SM_OP_SET_RADIO     16
+#define SM_RADIO_FALLBACK_FAILS 6
+
+/*
+ * Multicast firmware update (Axsem tags from 1.1.0-63 on). One image goes out once to every
+ * tag that joined, instead of once per tag:
+ *
+ * JOIN (hub -> tag, DATA): [0] SM_OP_MC_JOIN, [1] group, [2..3] start delay in 0.1 s (LE),
+ *      [4] listening window in seconds, [5..6] image length (LE), [7..8] its CRC-16 (OTA, LE),
+ *      [9] chunk size (64..SL_MAX_PAYLOAD-SM_FW_HDR-SL_W_HDR)
+ *   The tag erases its update area now, sleeps, and at the start time answers to the group
+ *   address SM_MC_ADDR(group) instead of its own for up to the window.
+ * The hub then sends the image as SL_T_WDATA with SL_W_ANY to that address: ordinary
+ *   SM_OP_FW_CHUNK payloads, which carry their offset, so a lost frame costs only itself.
+ * DONE (hub -> group, WDATA): [0] SM_OP_MC_DONE. The tag goes back to its own address and
+ *   to polling (the window running out does the same).
+ * STATUS (hub -> tag, DATA): [0] SM_OP_MC_STATUS. The tag answers with one tag-initiated DATA:
+ * MISS (tag -> hub): [0] SM_OP_MC_MISS, [1..2] chunk count (LE), [3] chunk size,
+ *   [4..] one bit per chunk, LSB first, 1 = still missing. The server sends those chunks as
+ *   ordinary SM_OP_FW_CHUNK frames, then SM_OP_FW_END: the tag checks the CRC over the
+ *   whole image in flash and applies it like any update. A unicast SM_OP_FW_BEGIN cancels
+ *   a multicast in progress.
+ * Node ids SM_MC_ADDR(0) .. 0xFFFF are never given to a tag.
+ */
+#define SM_OP_MC_JOIN       17
+#define SM_OP_MC_DONE       18
+#define SM_OP_MC_STATUS     19
+#define SM_OP_MC_MISS       20
+#define SM_MC_ADDR(g)       (0xFF00u | (uint8_t)(g))
+#define SM_MC_JOIN_LEN      10
+#define SM_MC_MAX_CHUNKS    720     /* bitmap bits: OTA_MAX_IMAGE / 64, rounded up */
 
 #endif /* SHELFMSG_H */

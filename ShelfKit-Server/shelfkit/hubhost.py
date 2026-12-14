@@ -82,7 +82,7 @@ CMD_RETRY_PAUSE_S = 0.3
 RETRY_COOLDOWN_S = 30.0
 
 RE_POLL = re.compile(r"^POLL src=([0-9a-fA-F]{4})\b")
-RE_SENT = re.compile(r"^SENT ([0-9a-fA-F]{4}) (ok|fail) att=(\d+)")
+RE_SENT = re.compile(r"^SENT ([0-9a-fA-F]{4}) (ok|fail) att=(\d+)(?: win=(\d+))?")
 
 
 # Frames per 'B' line. One serial round-trip per batch instead of per frame; the
@@ -108,10 +108,91 @@ POLL_RSP_LEN = 3            # SM_RSP_LEN
 DUTY_BUDGET_S = 36.0        # per rolling hour
 
 
-def air_s(payload_len: int) -> float:
+# ── radio profiles (shelfradio.h / config.c, Axsem hubs and tags from 1.1.0-63) ──
+# id: (label, MHz, dBm, FEC, preamble bits, duty-cycle budget in s per hour)
+RADIO_PROFILES = {
+    0: ("868.3 MHz, original (1 %)", 868.300, 15, True, 112, 36.0),
+    1: ("869.525 MHz (10 %)", 869.525, 15, True, 112, 360.0),
+    2: ("869.85 MHz, 6 dBm (no duty limit)", 869.850, 6, True, 112, 3600.0),
+    3: ("869.525 MHz fast (10 %, no FEC)", 869.525, 15, False, 64, 360.0),
+    4: ("869.85 MHz fast, 6 dBm (no FEC)", 869.850, 6, False, 64, 3600.0),
+    5: ("868.1 MHz (1 %)", 868.100, 15, True, 112, 36.0),
+    6: ("868.5 MHz (1 %)", 868.500, 15, True, 112, 36.0),
+}
+
+
+def air_s(payload_len: int, profile: int = 0) -> float:
     """Estimated seconds on air for one hub frame carrying payload_len bytes."""
-    bits = AIR_PREAMBLE_BITS + AIR_SYNC_BITS + 8 * (AIR_FRAME_OVERHEAD + payload_len)
-    return 2 * bits / AIR_CHIP_RATE
+    _label, _mhz, _dbm, fec, preamble, _budget = RADIO_PROFILES.get(profile, RADIO_PROFILES[0])
+    bits = preamble + AIR_SYNC_BITS + 8 * (AIR_FRAME_OVERHEAD + payload_len)
+    return (2 if fec else 1) * bits / AIR_CHIP_RATE
+
+
+def duty_budget_s(profile: int = 0) -> float:
+    """Transmit seconds per rolling hour the profile's sub-band allows."""
+    return RADIO_PROFILES.get(profile, RADIO_PROFILES[0])[5]
+
+
+# ── 1.1.0-63: 128-byte chunks, windows, multicast (shelflink.h SL_T_WDATA) ──
+BIG_CHUNK = 128             # data bytes per image / firmware chunk for a tag that takes them
+HUB_BATCH_BYTES = 1100      # the hub's BLK_MAX_BYTES (1.1.0-63; 532 before, small frames only)
+W_ACK, W_ANY, W_HDR = 0x80, 0x40, 2
+
+
+def rechunk(frames, chunk):
+    """The same transfer with `chunk`-byte chunks: runs of CHUNK / ZCHUNK frames of one
+    plane are joined and cut again; BEGIN, ZEND and END stay as they are."""
+    out, run_op, run_plane, run = [], None, None, b""
+
+    def flush():
+        if run_op is not None:
+            for off in range(0, len(run), chunk):
+                out.append(bytes([run_op, run_plane, off & 0xFF, off >> 8]) + run[off:off + chunk])
+
+    for frame in frames:
+        frame = bytes(frame)
+        if frame and frame[0] in (OP_CHUNK, OP_ZCHUNK) and len(frame) > 4:
+            off = frame[2] | (frame[3] << 8)
+            if run_op == frame[0] and run_plane == frame[1] and off == len(run):
+                run += frame[4:]
+                continue
+            flush()
+            run_op, run_plane, run = frame[0], frame[1], frame[4:]
+            if off:                     # not from the start: leave it alone
+                out.append(frame)
+                run_op, run_plane, run = None, None, b""
+            continue
+        flush()
+        run_op, run_plane, run = None, None, b""
+        out.append(frame)
+    flush()
+    return out
+
+
+def batch_groups(frames, max_bytes=HUB_BATCH_BYTES, max_frames=BATCH_FRAMES, extra=0):
+    """Split frames into groups one hub line can carry (address, count, length bytes and
+    checksum included); `extra` bytes are added to every frame (the window header)."""
+    groups, cur, size = [], [], 4
+    for frame in frames:
+        need = 1 + len(frame) + extra
+        if cur and (size + need > max_bytes or len(cur) >= max_frames):
+            groups.append(cur)
+            cur, size = [], 4
+        cur.append(frame)
+        size += need
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def build_window_line(cmd, addr, payloads, win_id, any_order=False):
+    """An 'N' (window, last frame acknowledged) or 'M' (multicast, none) line: each
+    payload gets the window header (index | flags, window id)."""
+    frames = []
+    for i, payload in enumerate(payloads):
+        flags = W_ANY if any_order else (W_ACK if i == len(payloads) - 1 else 0)
+        frames.append(bytes([(i & 0x3F) | flags, win_id & 0xFF]) + bytes(payload))
+    return cmd + build_batch_line(addr, frames)[1:]
 BATCH_RETRY_S = 0.3     # pause between batch retries: the tag's window is short
 
 

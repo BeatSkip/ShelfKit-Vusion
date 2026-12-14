@@ -92,6 +92,7 @@ void epd_open(void)
     DIRA |= 0x01;                       /* DC on PA0, output */
     DIRB |= 0x20;                       /* RST on PB5, output */
     DIRB &= (uint8_t)~0x04;             /* BUSY on PB2, input */
+    PORTB &= (uint8_t)~0x04;            /* pull-up off: IL0373 drives BUSY push-pull (audit P3) */
     EPD_DC = 1;
     EPD_RST = 1;
 
@@ -148,6 +149,13 @@ void epd_stream_write(const uint8_t __xdata *data, uint8_t len)
 
 void epd_sleep(void)
 {
+    uint16_t t;
+
+    /* If called after EPD_BUSY_TIMEOUT, wait boundedly for BUSY (active-low) to return
+     * idle-high before sending POF, so epd_cmd_wait() does not sample a busy-low baseline
+     * and the IL0373 does not ignore POF/DSLP. */
+    for (t = 2500; !EPD_BUSY && t; t--)
+        delay(1000);
     (void)epd_cmd_wait(0x02, 500, 2500);    /* power off */
     epd_cmd(0x07);                          /* deep sleep */
     epd_data(0xA5);
@@ -163,6 +171,7 @@ void epd_boot_sleep(void)
     DIRA |= 0x01;                       /* DC on PA0, output */
     DIRB |= 0x20;                       /* RST on PB5, output */
     DIRB &= (uint8_t)~0x04;             /* BUSY on PB2, input */
+    PORTB &= (uint8_t)~0x04;            /* pull-up off: no ~46 uA leak when BUSY sits low in DSLP */
     EPD_DC = 1;
     EPD_RST = 0;
     epd_delay_ms(10);

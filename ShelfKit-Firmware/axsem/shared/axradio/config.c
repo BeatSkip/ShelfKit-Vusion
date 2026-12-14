@@ -5,6 +5,7 @@
 #include <libmfradio.h>
 #include <libmftypes.h>
 #include <libmfcrc.h>
+#include "shelfradio.h"
 
 // TX: fcarrier=868.300MHz dev= 25.000kHz br=100.000kBit/s pwr= 15.0dBm
 // RX: fcarrier=868.300MHz bw=150.000kHz br=100.000kBit/s
@@ -14,7 +15,7 @@ __reentrantb void ax5043_set_registers(void) __reentrant
 	radio_write8(AX5043_REG_MODULATION     ,                              			0x08);
 	radio_write8(AX5043_REG_ENCODING       ,                              			0x00);
 	radio_write8(AX5043_REG_FRAMING        ,                              			0x24);
-	radio_write8(AX5043_REG_FEC            ,                              			0x13);
+	radio_write8(AX5043_REG_FEC            ,                              			shelf_radio_fec);   /* ShelfKit: per profile, 0x13 = FEC on */
 	radio_write8(AX5043_REG_PINFUNCSYSCLK  ,                              			0x01);
 	radio_write8(AX5043_REG_PINFUNCDCLK    ,                              			0x01);
 	radio_write8(AX5043_REG_PINFUNCDATA    ,                              			0x01);
@@ -92,13 +93,13 @@ __reentrantb void ax5043_set_registers(void) __reentrant
 	radio_write8(AX5043_REG_TXRATE2        ,                              			0x00);
 	radio_write8(AX5043_REG_TXRATE1        ,                              			0xFC);
 	radio_write8(AX5043_REG_TXRATE0        ,                              			0x10);
-	radio_write8(AX5043_REG_TXPWRCOEFFB1   ,                              			0x0F);
-	radio_write8(AX5043_REG_TXPWRCOEFFB0   ,                              			0xFF);
+	radio_write8(AX5043_REG_TXPWRCOEFFB1   ,                              			(uint8_t)(shelf_radio_txpwr >> 8));  /* ShelfKit: per profile */
+	radio_write8(AX5043_REG_TXPWRCOEFFB0   ,                              			(uint8_t)shelf_radio_txpwr);
 	radio_write8(AX5043_REG_PLLVCOI        ,                              			0x99);
 	radio_write8(AX5043_REG_PLLRNGCLK      ,                              			0x04);
 	radio_write8(AX5043_REG_BBTUNE         ,                              			0x03);
 	radio_write8(AX5043_REG_BBOFFSCAP      ,                              			0x77);
-	radio_write8(AX5043_REG_PKTADDRCFG     ,                              			0x01);
+	radio_write8(AX5043_REG_PKTADDRCFG     ,                              			shelf_radio_addrcfg);  /* ShelfKit: FEC sync search off without FEC */
 	radio_write8(AX5043_REG_PKTLENCFG      ,                              			0x80);
 	radio_write8(AX5043_REG_PKTLENOFFSET   ,                              			0x00);
 	radio_write8(AX5043_REG_PKTMAXLEN      ,                              			0xC8);
@@ -700,7 +701,8 @@ __reentrantb uint16_t axradio_framing_append_crc(uint8_t __xdata *pkt, uint16_t 
 // physical layer
 const uint8_t __code axradio_phy_pn9 = 0;
 const uint8_t __code axradio_phy_nrchannels = 1;
-const uint32_t __code axradio_phy_chanfreq[1] = { 0x21656a57 };
+/* ShelfKit: writable, so a radio profile can move the one channel (shelf_radio_select) */
+uint32_t __xdata axradio_phy_chanfreq[1] = { 0x21656a57 };
 const uint16_t __code axradio_phy_chanpllrnginit[1] = { 0x0a };
 const uint8_t __code axradio_phy_chanvcoiinit[1] = { 0x99 };
 uint16_t __xdata axradio_phy_chanpllrng[1];
@@ -726,7 +728,7 @@ const uint16_t __code axradio_phy_preamble_longlen = 0;
 #ifndef SHELF_PREAMBLE_BITS
 #define SHELF_PREAMBLE_BITS 112
 #endif
-const uint16_t __code axradio_phy_preamble_len = SHELF_PREAMBLE_BITS;
+uint16_t __xdata axradio_phy_preamble_len = SHELF_PREAMBLE_BITS;  /* ShelfKit: per profile */
 const uint8_t __code axradio_phy_preamble_byte = 0x7e;
 const uint8_t __code axradio_phy_preamble_flags = 0x38;
 const uint8_t __code axradio_phy_preamble_appendbits = 0;
@@ -773,3 +775,49 @@ const uint32_t __code axradio_sync_slave_rxwindow[] = { 216, 120, 210 }; // 6.56
 const uint32_t __code axradio_sync_slave_rxtimeout = 162; // 4.9ms, maximum duration of a packet
 const uint16_t __code axradio_lposckfiltmax = 0x142a;
 const uint32_t __code axradio_fxtal = 	26000000;
+
+/* ── ShelfKit radio profiles (shelfradio.h) ─────────────────────────────────
+ * The AX-RadioLAB setup above is profile 0. The others change only the carrier, the PA
+ * coefficient and the FEC/preamble pair; the modem itself (100 kchip/s FSK, 25 kHz
+ * deviation, 150 kHz receive bandwidth, HDLC framing, sync word, CRC) stays the same.
+ * Values: FREQ = f / 26 MHz * 2^24; the PA coefficient scales the amplitude, so
+ * 0x0FFF * 10^(-dB/20) per dB below the generated 15 dBm. */
+struct shelf_radio_def {
+    uint32_t freq;
+    uint16_t txpwr;
+    uint8_t fec;            /* 1 = rate-1/2 FEC (profile 0), 0 = uncoded */
+    uint8_t preamble;       /* bits */
+};
+
+static const struct shelf_radio_def __code shelf_radio_defs[SHELF_RADIO_PROFILES] = {
+    { 0x21656a57, 0x0FFF, 1, SHELF_PREAMBLE_BITS },  /* 0  868.300 MHz 15 dBm FEC  (legacy) */
+    { 0x21717a18, 0x0FFF, 1, 112 },                  /* 1  869.525 MHz 15 dBm FEC  (10 %)   */
+    { 0x2174ad4b, 0x05AD, 1, 112 },                  /* 2  869.850 MHz  6 dBm FEC  (5 mW)   */
+    { 0x21717a18, 0x0FFF, 0, 64 },                   /* 3  869.525 MHz 15 dBm fast          */
+    { 0x2174ad4b, 0x05AD, 0, 64 },                   /* 4  869.850 MHz  6 dBm fast          */
+    { 0x21637237, 0x0FFF, 1, 112 },                  /* 5  868.100 MHz 15 dBm FEC  (1 %)    */
+    { 0x21676276, 0x0FFF, 1, 112 },                  /* 6  868.500 MHz 15 dBm FEC  (1 %)    */
+};
+
+uint8_t __xdata shelf_radio_profile;
+uint8_t __xdata shelf_radio_fec = 0x13;
+uint8_t __xdata shelf_radio_addrcfg = 0x01;
+uint16_t __xdata shelf_radio_txpwr = 0x0FFF;
+
+uint8_t shelf_radio_select(uint8_t p) __reentrant
+{
+    if (p >= SHELF_RADIO_PROFILES)
+        return 0;
+    shelf_radio_profile = p;
+    axradio_phy_chanfreq[0] = shelf_radio_defs[p].freq;
+    shelf_radio_txpwr = shelf_radio_defs[p].txpwr;
+    axradio_phy_preamble_len = shelf_radio_defs[p].preamble;
+    if (shelf_radio_defs[p].fec) {
+        shelf_radio_fec = 0x13;         /* FEC on, as generated */
+        shelf_radio_addrcfg = 0x01;
+    } else {
+        shelf_radio_fec = 0x00;
+        shelf_radio_addrcfg = 0x21;     /* bit 5: no FEC sync search */
+    }
+    return 1;
+}

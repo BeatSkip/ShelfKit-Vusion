@@ -81,7 +81,7 @@
 #define EPD_RST_DIR DIRB
 #define EPD_RST_PORT PORTB
 
-#define EPD_BUSY PORTB_2
+#define EPD_BUSY PINB_2             /* read the pin, not the PORTB output latch */
 #define EPD_BUSY_DIR DIRB
 #define EPD_BUSY_PORT PORTB
 

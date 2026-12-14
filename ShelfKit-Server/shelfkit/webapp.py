@@ -32,7 +32,9 @@ long-lived poll connection per browser tab. The API is small and boring:
                                "title": "...", "show_alias": true, "stats": true,
                                "stats_interval_s": 1800, "rotate": 90, "refresh": true}
     GET  /api/poll?c=a:1:12&e=0  new log lines per pane, new events, and the state
-    GET  /api/log              both logs merged, as plain text (copy/download)
+    GET  /api/log              both logs merged, as plain text (optional ?tail=N&pane=hub&grep=...&format=json)
+    GET  /api/admin/status     process pid, uptime, supervisor state (localhost only)
+    POST /api/admin/restart    clean supervised restart (localhost only)
     GET  /api/preview.png?t=<key>&kind=original|device   a rendered frame
     POST /api/pane/<key>/open      {"port": "...", "baud": 115200}
     POST /api/pane/<key>/close
@@ -50,10 +52,14 @@ long-lived poll connection per browser tab. The API is small and boring:
     POST /api/tags/layout          {"tags": [{"hex", "grid_row", "grid_col"}], "shelf_names": {}}
     POST /api/tags/<hex>/assign    {"id": "0100"}  (empty = next free) over the hub port
     POST /api/tags/<hex>/flash     {"path": "Release/shelfkit-axsem-....hex"}  OTA firmware update
+    POST /api/firmware/multicast   {"tags": ["0100", ...], "path": "..."}  one broadcast, many tags
+    POST /api/firmware/multicast/cancel
     POST /api/tags/<hex>/forget    delete the server's record of one tag
     POST /api/tags/<hex>/wipe      wipe the tag's flash and reset it into a new id
     POST /api/tags/<hex>/interval  {"seconds": 300}  idle check-in interval, stored on the tag
     POST /api/tags/<hex>/rail      {"mode": "hold"|"off"}  power mode: NFC tap or battery saver
+    POST /api/tags/<hex>/radio     {"profile": 0..6}  the radio profile the tag keeps
+    POST /api/radio/move           {"profile": 0..6}  queue that profile for every tag that takes it
     POST /api/tags/<hex>/nfc       {}  queue writing <phone address>/tag/<ID> to the tag's NFC chip
     POST /api/tags/<hex>/service   draw this tag's service label and push it
     POST /api/tags/<hex>/read      {"start": 0, "length": 12288} SPI flash read-back
@@ -126,6 +132,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def _error(self, message: str, status: int = HTTPStatus.BAD_REQUEST) -> None:
         self._json({"error": message}, status)
+
+    def _is_local_admin(self) -> bool:
+        """Loopback peer, not proxied, and Host header points to loopback (blocks DNS rebinding)."""
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            return False
+        if self.headers.get("X-Forwarded-For") or self.headers.get("Forwarded"):
+            return False
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host:
+            if host.startswith("["):
+                hostname = host.partition("]")[0] + "]"
+            else:
+                hostname = host.partition(":")[0]
+            if hostname not in ("127.0.0.1", "localhost", "[::1]"):
+                return False
+        return True
 
     def _body(self) -> dict:
         try:
@@ -256,12 +278,47 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, body, content_type, cache="no-store")
             return
         if path == "/api/log":
-            text = self.app.combined_log()
+            pane_f = (query.get("pane") or [""])[0].strip() or None
+            grep = (query.get("grep") or [""])[0] or None
+            use_regex = (query.get("re") or [""])[0].strip().lower() in ("1", "true", "yes")
+            tail_raw = (query.get("tail") or [""])[0].strip()
+            tail = None
+            if tail_raw:
+                try:
+                    tail = int(tail_raw)
+                except ValueError:
+                    return self._error("tail is a positive integer")
+                if tail <= 0:
+                    return self._error("tail is a positive integer")
+            after_raw = (query.get("after") or [""])[0].strip()
+            after = None
+            if after_raw:
+                try:
+                    after = int(after_raw)
+                except ValueError:
+                    return self._error("after is an integer arrival counter")
+            fmt = (query.get("format") or [""])[0].strip().lower()
+            try:
+                if fmt == "json":
+                    return self._json(self.app.log_rows(
+                        pane_filter=pane_f, grep=grep, tail=tail,
+                        use_regex=use_regex, after=after,
+                    ))
+                text = self.app.combined_log(
+                    pane_filter=pane_f, grep=grep, tail=tail,
+                    use_regex=use_regex, after=after,
+                )
+            except ValueError as exc:
+                return self._error(str(exc))
             return self._send(
                 HTTPStatus.OK,
                 text.encode("utf-8", "replace"),
                 "text/plain; charset=utf-8",
             )
+        if path == "/api/admin/status":
+            if not self._is_local_admin():
+                return self._error("admin endpoints are localhost-only", HTTPStatus.FORBIDDEN)
+            return self._json(self.app.admin_status())
         return self._error(f"no such path {path}", HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:  # noqa: N802 - base class name
@@ -285,6 +342,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(f"no such path {path}", HTTPStatus.NOT_FOUND)
 
         try:
+            if parts == ["api", "admin", "restart"]:
+                if not self._is_local_admin():
+                    return self._error("admin endpoints are localhost-only", HTTPStatus.FORBIDDEN)
+                _ok, status, payload = self.app.request_restart(force=bool(body.get("force")))
+                return self._json(payload, status)
             if parts == ["api", "flash"]:
                 result = self.app.flash.start(
                     str(body.get("method") or ""), str(body.get("path") or ""),
@@ -390,6 +452,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(f"bad tag id {parts[2]}")
                 result = self.app.queue_poll_interval(addr, body.get("seconds"))
                 return self._json({"result": result, "state": self.app.state()})
+            if len(parts) == 4 and parts[1] == "tags" and parts[3] == "radio":
+                try:
+                    addr = int(parts[2], 16)
+                except ValueError:
+                    return self._error(f"bad tag id {parts[2]}")
+                result = self.app.queue_tag_radio(addr, body.get("profile"))
+                return self._json({"result": result, "state": self.app.state()})
+            if parts == ["api", "radio", "move"]:
+                result = self.app.queue_radio_all(body.get("profile"))
+                return self._json({"result": result, "state": self.app.state()})
             if len(parts) == 4 and parts[1] == "tags" and parts[3] == "rail":
                 try:
                     addr = int(parts[2], 16)
@@ -411,6 +483,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(f"bad tag id {parts[2]}")
                 result = self.app.forget_tags([addr])
                 return self._json({"result": result, "state": self.app.state()})
+            if parts == ["api", "firmware", "multicast"]:
+                result = self.app.mc_update(body.get("tags") or [], str(body.get("path") or ""))
+                return self._json({"result": result, "state": self.app.state()})
+            if parts == ["api", "firmware", "multicast", "cancel"]:
+                return self._json({"result": self.app.mc_cancel(), "state": self.app.state()})
             if len(parts) == 4 and parts[1] == "tags" and parts[3] == "flash":
                 try:
                     addr = int(parts[2], 16)

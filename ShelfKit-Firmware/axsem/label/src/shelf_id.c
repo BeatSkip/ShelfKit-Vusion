@@ -18,6 +18,7 @@
 #include "shelf_config.h"
 #include "shelf_id.h"
 #include "rail.h"
+#include "shelfradio.h"
 #include "shelfhw.h"
 #include "shelfid.h"
 #include "shelflink.h"
@@ -64,8 +65,8 @@ static uint16_t fresh_id(void) __reentrant
     x = (uint16_t)(wtimer0_curtime() ^ ((uint16_t)FRCOSCFREQ1 << 8));
     for (i = 0; i < 4; i++)
         x ^= shelfhw_random();
-    if (x < 2 || x == SL_NODE_HUB)
-        x = (uint16_t)(0x4100u | (x & 0x3Fu));   /* never 0, 1 or the hub */
+    if (x < 2 || x == SL_NODE_HUB || x >= SM_MC_ADDR(0))
+        x = (uint16_t)(0x4100u | (x & 0x3Fu));   /* never 0, 1, the hub or a multicast group */
     return x;
 }
 
@@ -174,9 +175,12 @@ uint8_t shelf_id_factory_reset(void) __reentrant
 
 #define CFG_BYTES   10
 #define CFG_RAIL_OFF    0x01        /* rec[7] bit 0: battery saver (SM_OP_SET_RAIL) */
+#define CFG_RADIO_SHIFT 1           /* rec[7] bits 3:1: radio profile (SM_OP_SET_RADIO) */
+#define CFG_RADIO_MASK  0x0E
 static uint16_t __xdata cfg_poll_s = SHELF_POLL_IDLE_S;
 static uint16_t __xdata cfg_crc;
 uint8_t __xdata shelf_rail_off;     /* rail.h; 0 until a record says otherwise */
+uint8_t __xdata shelf_radio_stored; /* shelf_id.h; 0 = the original 868.3 MHz format */
 /* what cfg_store() writes: file scope, the tag has no internal RAM for parameters */
 static uint16_t __xdata st_poll;
 static uint8_t __xdata st_flags;
@@ -204,11 +208,23 @@ void shelf_cfg_boot(void) __reentrant
         cfg_poll_s = cfg_crc;
         /* before the power-down below: in battery-saver mode that already cuts the rail */
         shelf_rail_off = (uint8_t)(rec[7] & CFG_RAIL_OFF);
+        shelf_radio_stored = (uint8_t)((rec[7] & CFG_RADIO_MASK) >> CFG_RADIO_SHIFT);
+        if (shelf_radio_stored >= SHELF_RADIO_PROFILES)
+            shelf_radio_stored = 0;
     }
     extflash_power_down();
     log_puts("poll every ");
     log_dec(cfg_poll_s);
-    log_puts(shelf_rail_off ? " s, rail off\r\n" : " s\r\n");
+    log_puts(shelf_rail_off ? " s, rail off, radio " : " s, radio ");
+    log_dec(shelf_radio_stored);
+    log_nl();
+}
+
+/* the flags byte for a record that keeps everything else as it is */
+static uint8_t cfg_flags(void)
+{
+    return (uint8_t)((shelf_rail_off ? CFG_RAIL_OFF : 0)
+                     | (uint8_t)(shelf_radio_stored << CFG_RADIO_SHIFT));
 }
 
 /* Write st_poll / st_flags as the record, read it back. 1 = on flash and verified. */
@@ -256,7 +272,7 @@ uint8_t shelf_cfg_set_poll(uint16_t seconds) __reentrant
         return 1;                   /* a repeat: no reason to wear the sector */
 
     st_poll = seconds;
-    st_flags = shelf_rail_off ? CFG_RAIL_OFF : 0;
+    st_flags = cfg_flags();
     ok = cfg_store();
     if (ok)
         cfg_poll_s = seconds;
@@ -269,15 +285,28 @@ uint8_t shelf_cfg_set_rail(uint8_t off)
     if (off == shelf_rail_off)
         return 1;                   /* already so: no write, no restart */
     st_poll = cfg_poll_s;
-    st_flags = off ? CFG_RAIL_OFF : 0;
+    st_flags = (uint8_t)((cfg_flags() & (uint8_t)~CFG_RAIL_OFF) | (off ? CFG_RAIL_OFF : 0));
     if (!cfg_store())
         return 0;
     return 2;                       /* stored: the caller restarts the tag into the new mode */
 }
 
+uint8_t shelf_cfg_set_radio(uint8_t p) __reentrant
+{
+    if (p >= SHELF_RADIO_PROFILES)
+        return 0;
+    if (p == shelf_radio_stored)
+        return 1;
+    st_poll = cfg_poll_s;
+    st_flags = (uint8_t)((cfg_flags() & (uint8_t)~CFG_RADIO_MASK) | (uint8_t)(p << CFG_RADIO_SHIFT));
+    if (!cfg_store())
+        return 0;
+    return 2;                       /* stored: the caller restarts the tag onto the new profile */
+}
+
 uint8_t shelf_id_assign(uint16_t node_id) __reentrant
 {
-    if (node_id < 2 || node_id == SL_NODE_HUB)
+    if (node_id < 2 || node_id == SL_NODE_HUB || node_id >= SM_MC_ADDR(0))
         return 0;
 
     extflash_power_up();

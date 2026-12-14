@@ -154,9 +154,12 @@ def check_image(path: Path) -> tuple[bytes, int]:
     return image, (image[1] << 8) | image[2]
 
 
+SM_FW_CHUNK_BIG = 128    # tags from 1.1.0-63 (SL_MAX_PAYLOAD 136)
+
+
 def frames(image: bytes, chunk: int = SM_FW_CHUNK):
     """The DATA payloads of one transfer: BEGIN, one CHUNK each, END."""
-    chunk = max(1, min(chunk, SM_FW_CHUNK))
+    chunk = max(1, min(chunk, SM_FW_CHUNK_BIG))
     crc = crc16(image)
     yield bytes([SM_OP_FW_BEGIN, len(image) & 0xFF, len(image) >> 8,
                  crc & 0xFF, crc >> 8])

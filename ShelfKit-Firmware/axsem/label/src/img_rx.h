@@ -27,6 +27,10 @@ uint32_t img_rx_panel_ticks(void);
  *  0.1 s, for the extended poll. */
 uint8_t img_rx_last_status(void);
 uint16_t img_rx_last_ds(void);
+/* battery under load (main.c / img_rx.c, sent in the hourly poll, shelfmsg.h EXT4) */
+extern uint16_t __xdata shelf_vdd_rest;
+extern uint8_t __xdata shelf_epd_sag;
+uint8_t shelf_vdd_sag(void) __reentrant;
 
 /* Called once per poll: a panel that was left powered (a refresh that never reported
  * done, a transfer that was abandoned) is put to sleep and its rail cut. */

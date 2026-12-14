@@ -163,7 +163,7 @@ __reentrantb uint16_t axradio_framing_append_crc(uint8_t __xdata *pkt, uint16_t 
 // physical layer
 extern const uint8_t __code axradio_phy_pn9;
 extern const uint8_t __code axradio_phy_nrchannels;
-extern const uint32_t __code axradio_phy_chanfreq[];
+extern uint32_t __xdata axradio_phy_chanfreq[];       /* ShelfKit: set by shelf_radio_select */
 extern const uint16_t __code axradio_phy_chanpllrnginit[];
 extern const uint8_t __code axradio_phy_chanvcoiinit[];
 extern uint16_t __xdata axradio_phy_chanpllrng[];
@@ -183,7 +183,7 @@ extern const uint8_t __code axradio_phy_lbt_forcetx;
 extern const uint16_t __code axradio_phy_preamble_wor_longlen;
 extern const uint16_t __code axradio_phy_preamble_longlen;
 extern const uint16_t __code axradio_phy_preamble_wor_len;
-extern const uint16_t __code axradio_phy_preamble_len;
+extern uint16_t __xdata axradio_phy_preamble_len;     /* ShelfKit: set by shelf_radio_select */
 extern const uint8_t __code axradio_phy_preamble_byte;
 extern const uint8_t __code axradio_phy_preamble_flags;
 extern const uint8_t __code axradio_phy_preamble_appendbits;

@@ -40,7 +40,11 @@ uint8_t sl_frame_parse(const uint8_t __xdata *buf, uint8_t len, struct sl_rx __x
     if ((buf[0] >> 4) != SL_VERSION)
         return 0;
     type = buf[0] & 0x0F;
+#ifdef SL_WINDOW
+    if (type < SL_T_POLL || type > SL_T_WDATA)
+#else
     if (type < SL_T_POLL || type > SL_T_ACK)
+#endif
         return 0;
     out->type = type;
     out->flags = buf[1];

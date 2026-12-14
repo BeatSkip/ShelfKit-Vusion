@@ -75,6 +75,13 @@ class FakePort:
         self.panel: list[bytes] = []    # IMG messages the hub's own panel received
         self.hex_lines: list[str] = []  # what a bootloader flash wrote
         self.booted = False             # ... and whether it then sent R
+        self.windows: list[list[bytes]] = []    # N lines: the inner DATA payloads
+        self.mc: list[bytes] = []       # M lines: what went to the group
+        self.mc_missing: set[int] = set()   # chunks the "tag" reports missing after STATUS
+        self.mc_chunks = 0
+        self.baudrate = 115200          # what SerialWorker set on the port
+        self.hub_baud = 115200          # what the simulated hub UART is running at
+        self.drop_fast = False          # simulate an adapter that drops bytes at 460800
 
     @property
     def is_open(self) -> bool:
@@ -118,10 +125,18 @@ class FakePort:
         self.buf += text.encode("latin-1")
 
     def write(self, data) -> int:
+        if self.baudrate != self.hub_baud or (self.drop_fast and self.baudrate > 115200):
+            return len(data)            # baud mismatch / bad bridge: hub hears garbage
         line = bytes(data).decode("latin-1").strip()
         self.written.append(line)
         if line == "P":
             self.feed("PONG\r\n")
+        elif line == "H4":
+            self.feed("OK baud 460800\r\n")
+            self.hub_baud = 460800
+        elif line == "H1":
+            self.feed("OK baud 115200\r\n")
+            self.hub_baud = 115200
         elif line == "?":                       # the mask-ROM bootloader's banner
             self.feed("AX8052 Bootloader V1.1 Checksum 0xA7D2\r\n")
         elif line == "K":
@@ -136,6 +151,12 @@ class FakePort:
             self.feed(f"SENT {addr:04x} ok att=1\r\n")
             payload = frame[2:-1]
             self.frames.append(payload)
+            if payload and payload[0] == 19:         # SM_OP_MC_STATUS: the tag's MISS report
+                bitmap = bytearray((self.mc_chunks + 7) // 8)
+                for i in self.mc_missing:
+                    bitmap[i // 8] |= 1 << (i % 8)
+                report = bytes([self.mc_chunks & 0xFF, self.mc_chunks >> 8, 128]) + bitmap
+                self.feed(f"DATA src={addr:04x} seq=1b rssi=-30 miss={report.hex()}\r\n")
             if payload and payload[0] == 9:          # a flash read-back request
                 start = payload[1] | (payload[2] << 8) | (payload[3] << 16)
                 length = payload[4] | (payload[5] << 8)
@@ -148,6 +169,26 @@ class FakePort:
             else:
                 self.panel.append(raw[:-1])
                 self.feed("OK img\r\n")
+        elif line.startswith("F"):
+            self.feed(f"OK radio {int(line[1:], 16)}\r\n")
+        elif line[:1] in ("N", "M"):
+            raw = bytes.fromhex(line[1:])
+            if sum(raw) & 0xFF:
+                self.feed("ERR chk\r\n")
+                return len(data)
+            addr = raw[0] | (raw[1] << 8)
+            off, count, inner = 3, raw[2], []
+            for _ in range(count):
+                ln = raw[off]
+                inner.append(raw[off + 3: off + 1 + ln])     # past the window header
+                off += 1 + ln
+            if line[0] == "N":
+                self.windows.append(inner)
+                self.frames.extend(inner)
+                self.feed(f"SENT {addr:04x} ok att=1 win={count}\r\n")
+            else:
+                self.mc.extend(inner)
+                self.feed(f"SENT {addr:04x} ok att=1\r\n")
         elif line.startswith("B"):
             # a batch: address, count, then (length, payload) per frame - the same
             # walk the hub does, so the test catches a format the hub would reject
@@ -530,6 +571,169 @@ def main() -> int:
         else:
             app.tag_fw.pop(0x100, None)
 
+        # ── 1.1.0-63: radio profiles, windowed 128-byte chunks, multicast ──
+        hub = PORTS["SMOKE1"]
+
+        def _until(pred, secs=3.0):
+            end = time.time() + secs
+            while time.time() < end:
+                if pred():
+                    return True
+                time.sleep(0.05)
+            return False
+
+        hub.feed("*** ShelfKit hub, node 0001 net 5a dump=1 batch=1 show=1 win=1 mc=1 radio=0\r\n")
+        time.sleep(0.3)
+        saved_fw = app.tag_fw.get(0x100)
+        app.tag_fw[0x100] = {"version": "1.1.0", "build": 63, "avg_ua": 0, "life_days": 0,
+                             "at": time.time()}
+        caps = get("/api/state")["hub_caps"]
+        check("the hub banner's win/mc/radio are read", caps.get("win") is True
+              and caps.get("mc") is True and caps.get("radio") == 0, caps)
+        hub.feed("POLL src=0100 seq=09 rssi=-30 up=20s att=1 hubrssi=-33 vdd=0300 "
+                 "radio=2 pf=03\r\n")
+        time.sleep(0.3)
+        info = get("/api/state")["tag_info"][str(0x100)]
+        check("a poll's radio/pf fields reach the inspector", info.get("radio") == 2
+              and info.get("rail_off") == 1 and info.get("radio_fallback") is True, info)
+        bad = post("/api/tags/0100/radio", {"profile": 9})["result"]
+        check("an unknown radio profile is refused", bad.get("ok") is False, bad)
+        result = post("/api/tags/0100/radio", {"profile": 3})["result"]
+        check("a radio profile is queued and delivered", result.get("ok") is True
+              and wait_job(result["queued"]) and bytes([16, 3]) in hub.frames, result)
+        check("and stored", next(r for r in app.store.tags()
+                                 if r["hex_id"] == "0100").get("radio") == 3)
+        moved = post("/api/radio/move", {"profile": 1})["result"]
+        check("move-all queues the 1.1.0-63 tags", "0100" in moved.get("queued", []), moved)
+        app.queue = [j for j in app.queue if j["kind"] != "radio"]
+
+        # the hub's own profile, from Settings
+        hub.written.clear()
+        post("/api/prefs", {"hub_radio": 1})
+        check("the hub is told its radio profile", _until(lambda: "F01" in hub.written, 5.0),
+              hub.written[-5:])
+        check("and the airtime budget follows it", _until(
+            lambda: get("/api/state")["airtime"].get("budget_s") == 360.0, 3.0),
+            get("/api/state")["airtime"])
+        post("/api/prefs", {"hub_radio": 0})
+        _until(lambda: "F00" in hub.written, 5.0)
+
+        # an image push to a big tag: N windows of 128-byte chunks
+        hub.windows.clear()
+        pend = app.enqueue("image", 0x0100, "big", path=image, fit="contain", dither="threshold")
+        check("an image to a 1.1.0-63 tag goes out in windows",
+              wait_job(pend["queued"]) and hub.windows, len(hub.windows))
+        sizes = [len(f) for w in hub.windows for f in w]
+        check("with frames over the old 32-byte limit, never over 136",
+              max(sizes, default=0) > 32 and max(sizes) <= 136, sizes[:10])
+        check("and at most 1100 bytes per window line",
+              all(sum(len(f) + 3 for f in w) <= 1100 for w in hub.windows))
+
+        # a multicast update: JOIN at the check-in, the broadcast, a repair
+        fw_bin = tmp / "mc.bin"
+        fw_bin.write_bytes(bytes([0x02, 0x00, 0x10]) + bytes(range(256)) * 4)
+        app.MC_MAX_DELAY_S = 8.0
+        hub.mc.clear()
+        hub.mc_chunks = (3 + 1024 + 127) // 128
+        hub.mc_missing = {1, hub.mc_chunks - 1}
+        started = post("/api/firmware/multicast", {"tags": ["0100"], "path": str(fw_bin)})["result"]
+        check("a multicast update starts", started.get("ok") is True
+              and started.get("targets") == ["0100"], started)
+        join = next((j["id"] for j in get("/api/state")["queue"] if j["kind"] == "mcjoin"), None)
+        check("the join is delivered at the check-in", join is not None and wait_job(join)
+              and any(f[:2] == bytes([17, 1]) for f in hub.frames), join)
+        check("the image is broadcast to the group", _until(
+            lambda: len([f for f in hub.mc if f[:1] == bytes([5])]) == hub.mc_chunks, 20.0),
+            len(hub.mc))
+        check("then DONE", _until(lambda: bytes([18]) in hub.mc, 5.0))
+        _until(lambda: any(j["kind"] == "mcrepair" for j in get("/api/state")["queue"]), 5.0)
+        repair = next((j["id"] for j in get("/api/state")["queue"] if j["kind"] == "mcrepair"), None)
+        hub.frames.clear()
+        check("the repair runs at the next check-in", repair is not None and wait_job(repair))
+        offsets = [f[1] | (f[2] << 8) for f in hub.frames if f[:1] == bytes([5])]
+        check("only the missing chunks are sent again, then END",
+              offsets == [128, 128 * (hub.mc_chunks - 1)] and bytes([6]) in hub.frames, offsets)
+        check("the multicast reports the tag installed",
+              get("/api/state")["multicast"]["targets"].get("0100") == "installed",
+              get("/api/state")["multicast"])
+        # the battery under load (hourly extended poll) and a settled level
+        taps = []
+        real_is_tap = app._is_tap
+        app._is_tap = lambda *a, **k: taps.append(real_is_tap(*a, **k)) or taps[-1]
+        app.tag_push.pop(0x100, None)
+        app._vdd_hist.pop(0x100, None)
+        ext = ("POLL src=0100 seq={seq} rssi=-30 up={up}s att=1 hubrssi=-33 vdd={vdd} "
+               "fw=1.1.0-63 avg=20uA life=900d img=1/150 radio=0 pf={pf} sag=0a temp=21 esag=ff\r\n")
+        hub.feed(ext.format(seq="20", up=4000, vdd="0300", pf="00"))
+        hub.feed(ext.format(seq="21", up=7600, vdd="02f0", pf="04"))
+        _until(lambda: len(taps) >= 2, 3.0)
+        check("the hourly report is no tap, a flagged tap is", taps[-2:] == [False, True], taps)
+        app._is_tap = real_is_tap
+        vdd = get("/api/state")["tag_info"][str(0x100)]["vdd"]
+        check("the load fields reach the inspector", vdd.get("load", {}).get("sag_v") == 0.039
+              and vdd["load"].get("temp_c") == 21 and vdd["load"].get("epd_sag_v") is None
+              and abs(vdd["load"].get("r_ohm", 0) - 4.1) < 0.2, vdd)
+        check("settled readings give the median level", vdd.get("settling") is False
+              and vdd.get("raw") in (0x300, 0x2F0), vdd)
+        hub.feed("POLL src=0100 seq=22 rssi=-30 up=1s att=1 hubrssi=-33 vdd=0280\r\n")
+        time.sleep(0.3)
+        vdd = get("/api/state")["tag_info"][str(0x100)]["vdd"]
+        check("a reading right after a reset does not move the level",
+              vdd.get("raw") != 0x280 and vdd.get("last") == 2.5, vdd)
+        check("the load is stored with the reading", app.store._db.execute(
+            "SELECT sag, temp FROM voltage WHERE hex_id='0100' AND sag IS NOT NULL "
+            "ORDER BY at DESC LIMIT 1").fetchone() is not None)
+
+        # ── auto-negotiated 4x hub UART speed (460800 baud) ──
+        def hub_pane_state():
+            return next(p for p in get("/api/state")["panes"] if p["key"] == "hub")
+
+        hub.written.clear()
+        hub.feed("*** ShelfKit hub, node 0001 net 5a dump=1 batch=1 show=0 "
+                 "unarm=1 wait=1 bgshow=0 win=1 mc=1 radio=0 fastbaud=460800\r\n")
+        check("hub banner fastbaud=460800 is parsed",
+              _until(lambda: get("/api/state")["hub_caps"].get("fastbaud") == 460800, 3.0),
+              get("/api/state")["hub_caps"])
+        check("server auto-negotiates 460800 baud",
+              _until(lambda: hub_pane_state().get("live_baud") == 460800, 5.0),
+              hub_pane_state())
+        check("hub status shows 460800 (auto) and H4 was sent",
+              "460800" in hub_pane_state().get("status", "")
+              and "H4" in hub.written, (hub_pane_state(), hub.written[-6:]))
+        # simulate hub reset back to 115200 while server is at 460800: heartbeat recovers & re-upgrades
+        hub.hub_baud = 115200
+        hb = app.heartbeat("hub", "reset-recovery")
+        check("heartbeat recovers from hub reset to 115200 and re-negotiates 460800",
+              hb.get("state") == "ok" and app.panes["hub"].worker.live_baud == 460800
+              and hub.hub_baud == 460800, (hb, app.panes["hub"].worker.live_baud, hub.hub_baud))
+        # simulate server restart while hub is already at 460800
+        app.panes["hub"].worker.set_baud(115200)
+        hb2 = app.heartbeat("hub", "already-fast")
+        check("heartbeat finds a hub already running at 460800",
+              hb2.get("state") == "ok" and app.panes["hub"].worker.live_baud == 460800,
+              (hb2, app.panes["hub"].worker.live_baud))
+        # simulate a bridge that fails at 460800: falls back cleanly to 115200
+        hub.hub_baud = 115200
+        app.panes["hub"].worker.set_baud(115200)
+        hub.drop_fast = True
+        ok_fast = app.negotiate_hub_baud()
+        check("a bridge that fails 460800 falls back cleanly to 115200",
+              ok_fast is False and app.panes["hub"].worker.live_baud == 115200
+              and "hub" in app._fastbaud_failed,
+              (ok_fast, app.panes["hub"].worker.live_baud, app._fastbaud_failed))
+        # restore normal 115200 banner for remaining tests
+        hub.drop_fast = False
+        hub.hub_baud = 115200
+        app.panes["hub"].worker.set_baud(115200)
+        app._fastbaud_failed.discard("hub")
+        hub.feed("*** ShelfKit hub, node 0001 net 5a dump=1 batch=1 show=1\r\n")
+        time.sleep(0.3)
+
+        if saved_fw is not None:
+            app.tag_fw[0x100] = saved_fw
+        else:
+            app.tag_fw.pop(0x100, None)
+
         # ── pre-arms: the tag only stays awake after a poll when the hub was told ──
         hub = PORTS["SMOKE1"]
 
@@ -866,6 +1070,153 @@ def main() -> int:
         check("hiding it closes it", not [x for x in get("/api/state")["panes"]
                                           if x["key"] == tag_pane][0]["open"])
         post("/api/prefs", {"show_tag_port": True})
+
+        # filtered /api/log, /api/admin/status, /api/admin/restart and MCP bridge
+        import os
+        from shelfkit import mcp_server, supervisor
+        log_json = get("/api/log?format=json&tail=5")
+        check("filtered /api/log returns json lines",
+              isinstance(log_json.get("lines"), list) and len(log_json["lines"]) <= 5
+              and log_json["total"] >= log_json["returned"]
+              and isinstance(log_json.get("last_arrival"), int), log_json)
+        log_after = get(f"/api/log?format=json&after={log_json['last_arrival']}")
+        check("/api/log after= returns empty when nothing newer",
+              log_after["lines"] == [], log_after)
+        log_grep = get("/api/log?format=json&grep=PONG")
+        check("/api/log grep filters lines",
+              all("pong" in line.lower() for line in log_grep["lines"]), log_grep)
+        log_badre = get("/api/log?format=json&re=1&grep=[unclosed")
+        check("/api/log invalid regex falls back cleanly",
+              isinstance(log_badre.get("lines"), list), log_badre)
+        try:
+            get("/api/log?format=json&grep=" + "a" * 205)
+            too_long = False
+        except urllib.error.HTTPError as err:
+            too_long = err.code == 400
+        check("/api/log rejects grep over 200 chars", too_long)
+
+        adm = get("/api/admin/status")
+        check("/api/admin/status reports pid and unsupervised in test",
+              adm["ok"] and adm["pid"] == os.getpid() and adm["supervised"] is False, adm)
+        try:
+            req = urllib.request.Request(
+                base + "/api/admin/status",
+                headers={"X-Forwarded-For": "10.0.0.5"},
+            )
+            urllib.request.urlopen(req, timeout=20)
+            proxied_blocked = False
+        except urllib.error.HTTPError as err:
+            proxied_blocked = err.code == 403
+        check("/api/admin/status refuses proxied X-Forwarded-For", proxied_blocked)
+        try:
+            post("/api/admin/restart", {})
+            refused = False
+        except urllib.error.HTTPError as err:
+            refused = err.code == 409
+        check("/api/admin/restart refuses when unsupervised", refused)
+
+        restarted = []
+        app.supervised = True
+        app._restart_cb = lambda: restarted.append(True)
+        app.sending = True
+        try:
+            post("/api/admin/restart", {})
+            busy_refused = False
+        except urllib.error.HTTPError as err:
+            busy_refused = err.code == 409
+        app.sending = False
+        check("/api/admin/restart refuses while sending", busy_refused and not restarted)
+        res = post("/api/admin/restart", {})
+        check("/api/admin/restart accepts when supervised and idle",
+              res["ok"] and res["restarting"] and len(restarted) == 1, res)
+        app.supervised = False
+        app._restart_cb = None
+
+        check("supervisor.check_syntax finds no errors",
+              supervisor.check_syntax(Path(__file__).resolve().parent.parent) == [])
+        check("supervisor adds --no-browser on restart",
+              "--no-browser" in supervisor._child_args(["hub=COM4"], restarted=True)
+              and "--no-browser" not in supervisor._child_args(["hub=COM4"], restarted=False))
+
+        old_url = os.environ.get("SHELFKIT_URL")
+        os.environ["SHELFKIT_URL"] = base
+        try:
+            init_r = mcp_server.handle_message({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18"},
+            })
+            check("MCP initialize replies with tools capability",
+                  init_r["result"]["protocolVersion"] == "2025-06-18"
+                  and "tools" in init_r["result"]["capabilities"], init_r)
+            list_r = mcp_server.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+            tool_names = {t["name"] for t in list_r["result"]["tools"]}
+            check("MCP tools/list exposes status, log and restart",
+                  {"shelfkit_status", "shelfkit_hub_log", "shelfkit_restart_server",
+                   "shelfkit_tag_detail", "shelfkit_tag_action"} <= tool_names, tool_names)
+            st_r = mcp_server.handle_message({
+                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {"name": "shelfkit_status", "arguments": {"active_within_hours": 0}},
+            })
+            st_body = json.loads(st_r["result"]["content"][0]["text"])
+            check("MCP shelfkit_status returns live server state",
+                  not st_r["result"]["isError"] and st_body["admin"]["pid"] == os.getpid()
+                  and isinstance(st_body["tags"], list), st_body)
+            for bad_path in (
+                "Release/shelfkit-axsem-full-latest.hex",
+                "Release/shelfkit-axsem-bootloader-latest.hex",
+                "Release/shelfkit-g1probe-latest.hex",
+            ):
+                blk = mcp_server.handle_message({
+                    "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                    "params": {"name": "shelfkit_flash_serial", "arguments": {"path": bad_path}},
+                })
+                check(f"MCP serial flash refuses {Path(bad_path).name}", blk["result"]["isError"], blk)
+            ota_hub = mcp_server.handle_message({
+                "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                "params": {"name": "shelfkit_tag_action",
+                           "arguments": {"action": "ota", "tag": "0100",
+                                         "path": "Release/shelfkit-axsem-hub-latest.hex"}},
+            })
+            check("MCP OTA refuses hub image", ota_hub["result"]["isError"], ota_hub)
+            cancel_noarg = mcp_server.handle_message({
+                "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                "params": {"name": "shelfkit_tag_action", "arguments": {"action": "cancel_queue"}},
+            })
+            check("MCP cancel_queue requires job_id or all=true",
+                  cancel_noarg["result"]["isError"], cancel_noarg)
+            unsup_r = mcp_server.handle_message({
+                "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                "params": {"name": "shelfkit_restart_server", "arguments": {}},
+            })
+            check("MCP shelfkit_restart_server refuses unsupervised server cleanly",
+                  unsup_r["result"]["isError"]
+                  and "unsupervised" in unsup_r["result"]["content"][0]["text"], unsup_r)
+            # Subprocess stdio UTF-8 test (including 0xC3 0x81 'Á' which breaks cp1252) + batch
+            import subprocess as _sp
+            mcp_py = Path(__file__).resolve().parent.parent / "shelfkit" / "mcp_server.py"
+            mcp_proc = _sp.run(
+                [sys.executable, str(mcp_py)],
+                input=(
+                    json.dumps([
+                        {"jsonrpc": "2.0", "id": 10, "method": "ping"},
+                        {"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+                         "params": {"name": "shelfkit_hub_log", "arguments": {"grep": "Áéü"}}},
+                    ], ensure_ascii=False) + "\n"
+                ).encode("utf-8"),
+                stdout=_sp.PIPE, stderr=_sp.PIPE,
+                env={**os.environ, "SHELFKIT_URL": base},
+                timeout=15,
+            )
+            batch_out = json.loads(mcp_proc.stdout.decode("utf-8").strip())
+            check("MCP stdio handles UTF-8 (0x81) and batch with LF only",
+                  mcp_proc.returncode == 0 and b"\r\n" not in mcp_proc.stdout
+                  and len(batch_out) == 2 and not batch_out[1]["result"]["isError"],
+                  (mcp_proc.returncode, mcp_proc.stderr))
+        finally:
+            if old_url is None:
+                os.environ.pop("SHELFKIT_URL", None)
+            else:
+                os.environ["SHELFKIT_URL"] = old_url
 
         # a restart brings the settings back
         for pane in app.panes.values():

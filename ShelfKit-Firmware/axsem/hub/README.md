@@ -19,13 +19,12 @@ radio: always in receive
 ```
 
 - **`src/main.c`** — the radio loop plus the **host command channel** on UART0 (115200 8N1), one hex
-  line per command: `P` → `PONG`; `S<addr:4><payload><chk:2>` → send one reliable frame and answer
+  line per command: `P` → `PONG`; `V` → re-print the boot banner; `S<addr:4><payload><chk:2>` → send one reliable frame and answer
   `SENT <addr> ok|fail att=N`; `B…` → the same for up to 16 frames in one line (the hub sends them back
-  to back); `Q<id>` → **pre-arm** that tag, so its next poll reply says "data follows" and the tag keeps
-  listening; `L<hh>` → ask every tag to wait `hh*10` s; `G0`/`G1` → green activity flashes off/on (`OK led 0|1`, back on after a reset; the banner says `led=1|0`); `D…` → draw on the hub's own panel (below). The
+  to back); `N…` → windowed `SL_T_WDATA` send (up to 1100 B / 8 frames of 128 B, one ACK at the end, `SENT <addr> ok|fail att=N win=K`); `M…` → multicast `SL_T_WDATA` broadcast to a group address; `Q<id>` / `U<id>` → **pre-arm** / un-arm a tag; `W<id><hh>` → one-shot per-tag delay of `hh*10` s; `L<hh>` → ask every tag to wait `hh*10` s; `F<nn>` → switch radio profile (`0..6`, `OK radio <n>`, see [Documentation/radio-profiles.md](../../../Documentation/radio-profiles.md)); `G0`/`G1` → green activity flashes off/on (`OK led 0|1`, back on after a reset; the banner says `led=1|0`); `D…` → draw on the hub's own panel (below). The
   reply goes out before anything is logged, because the tag only waits `SL_RSP_TIMEOUT_MS`. The boot
-  banner (`*** ShelfKit hub, node 0001 net 5a dump=1 batch=1 show=1`) advertises what this build can do:
-  `dump` relays a tag's flash read-back payloads, `batch` accepts `B` lines, `show` accepts `D`.
+  banner (`*** ShelfKit hub, node 0001 net 5a dump=1 batch=1 show=0 unarm=1 wait=1 bgshow=0 win=1 mc=1 radio=0 led=1`) advertises what this build can do:
+  `dump` relays flash read-backs and multicast `miss=` bitmaps, `batch` accepts `B`, `show`/`bgshow` accept `D`, `unarm`/`wait` accept `U`/`W`, `win`/`mc` accept `N`/`M` 128-byte windows and multicast, `radio` reports the active profile (`F`), and `fastbaud=460800` advertises the auto-negotiated 4× UART mode (`H4` / `H1`, backed by a high-priority `INT_UART0` RX ISR and a 3 s auto-revert if unconfirmed).
 - **`src/img_rx.c`** — the hub's copy of the image receiver, fed by `D` lines instead of the radio.
 - **`src/epd.c`**, **`src/spi.c`**, **`src/flash.c`**, **`src/pwr.c`**, **`src/board.c`** — the panel
   driver and hardware helpers, shared in spirit with the tag (same hardware pin map).
@@ -68,9 +67,7 @@ $flags = @('-mmcs51','--model-small','--iram-size','256','--xram-size','8192','-
 # … the rest of src/*.c, then link with ../axsem/lib/*.lib
 ```
 
-The current release build is about 30.8 KB of code and 4.9 KB of XRAM (most of it the 2 KB host receive
-ring and the batch line buffer) out of the 59,389 B / 8,192 B the memory model allows; internal RAM is
-tight, with roughly 137 B of stack left.
+The current release build (1.1.0-64, `HUB_DISPLAY 0`) is about 26.6 KB of code and 7.0 KB of XRAM (most of it the 2 KB host receive ring and the 1,100-byte batch/window buffers) out of the 59,389 B / 8,192 B the memory model allows; internal RAM has roughly 149 B of stack left.
 
 ## Talking to it from the host
 

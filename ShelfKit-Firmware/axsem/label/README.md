@@ -53,6 +53,9 @@ Everything tag-specific is in one header:
 | `SHELF_RADIO_SLEEP`, `SHELF_RADIO_DEEPSLEEP`, `SHELF_MCU_SLEEP`, `SHELF_XTAL_OFF` | The low-power switches (all but `SHELF_XTAL_OFF` are on), see [Power](#power) |
 | `SHELF_NFC_POLL`, `SHELF_NFC_RAIL_HOLD`, `SHELF_NFC_PROBE` | NFC wake-on-field (1, 1, 0): a falling edge on PB3 wakes the tag and polls; the rail is held on because with it off PB3 floats and re-triggers every cycle (seen on hardware: a poll every 1.8 s). A storm guard suspends the feature for ~30 poll cycles after 4 consecutive NFC-triggered cycles |
 | run-time power mode | From 1.1.0-62 the server can switch a tag between **NFC tap** (the defines above) and **battery saver** (rail off between uses, pins parked low, no NFC wake: build C of `Documentation/power-study-2026-12.md`) with `SM_OP_SET_RAIL`. Kept in byte 7 of the configuration record; a change restarts the tag into the new mode. Tag inspector > Power mode. The boot banner shows `rail=hold` or `rail=off` |
+| run-time radio profile | From 1.1.0-63 the server can move a tag across 7 radio profiles (`SM_OP_SET_RADIO`, stored in byte 7 bits 1–3 of the config record; 0 = original 868.3 MHz). After 6 missed polls in a row the tag falls back to profile 0 until it hears a hub, so it cannot be stranded. See [Documentation/radio-profiles.md](../../../Documentation/radio-profiles.md). The boot banner shows `radio=<n>` |
+| 128 B windows & multicast OTA | From 1.1.0-63 `SL_MAX_PAYLOAD` is 136 B, accepting 128-byte image/firmware chunks over windowed `SL_T_WDATA` and scheduled multicast OTA (`SM_OP_MC_JOIN`/`DONE`/`STATUS`/`MISS`) |
+| battery & load telemetry | From 1.1.0-63 the radio is parked before Poll #1, `shelfhw_measure_vdd()` takes the median of `ADCCH1..3` with rounded scaling, and extended polls (`SM_POLL_EXT4_LEN`, sent on boot, tap and hourly) add receiver-load `sag`, die `temp` and refresh `esag` (with `SM_PF_TAP` separating real taps from hourly reports) |
 | `SHELF_NFC_URL`, `SHELF_NFC_NDEF_SYNC` | ("", 0) The tag leaves its NFC chip alone at boot: the server writes the link over the radio (`SM_OP_NFC_WRITE`, from 1.1.0-54; see "The NFC link" below). With `SHELF_NFC_NDEF_SYNC 1` the tag instead compares the chip's NDEF area (Type 2, from 0x010) with `SHELF_NFC_URL` at every boot and rewrites it if it differs, which overwrites the server's link |
 | `SHELF_FLASH_POWER_ON`, `SHELF_WIPE_FIRST_BOOT` | Switch the flash rail around every flash access; wipe the owned flash sectors on a first boot |
 | `SHELF_POWER_LINES` | Hold the panel supply (U4, PA5) on from boot. Not a radio setting; leave off — the image path powers the panel around each image. PA2 (U5) is always parked low |
@@ -74,10 +77,7 @@ $flags = @('-mmcs51','--model-small','--iram-size','256','--xram-size','8192','-
 # … the rest of src/*.c, then link with ../axsem/lib/*.lib
 ```
 
-The current release build is about 40.9 KB of code and about 7 KB of XRAM (the ECO decode buffer alone is
-2.5 KB) out of the 59,389 B / 8,192 B the memory model allows; build it for exact figures, the report is
-printed by `build-all.py`. Internal RAM is at the wall — new code has to keep its locals out of the
-overlay (the OTA receiver uses `__xdata` statics, and the shared CRC/header helpers are `__reentrant`).
+The current release build (1.1.0-63) is about 42.2 KB of code (793 B below the 42,992 B OTA ceiling) and about 5.4 KB of XRAM (the ECO decode buffer alone is 2.5 KB) out of the 59,389 B / 8,192 B the memory model allows; build it for exact figures, the report is printed by `build-all.py`. Internal RAM is at the wall — new code has to keep its locals out of the overlay (the OTA receiver uses `__xdata` statics, and the shared CRC/header helpers are `__reentrant`), leaving roughly 128 B of stack.
 
 ## First boot on a used tag
 

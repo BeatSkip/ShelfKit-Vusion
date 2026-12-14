@@ -34,6 +34,15 @@ static struct sl_rx __xdata rx_info;
 static struct wtimer_desc __xdata timer;
 static sl_rx_handler on_rx;
 static sl_done_handler on_done;
+#ifdef SL_WINDOW
+/* the window being received (see SL_T_WDATA in shelflink.h) */
+static uint8_t __xdata win_valid;
+static uint8_t __xdata win_id;
+static uint8_t __xdata win_next;
+static uint8_t __xdata win_ack[2];
+static uint8_t __xdata win_w0;
+static uint8_t __xdata win_deliver;
+#endif
 
 static void fill_addr(struct axradio_address __xdata *a, uint16_t dst)
 {
@@ -162,6 +171,11 @@ uint8_t sl_set_local(uint16_t id, uint8_t net)
     return 0;
 }
 
+uint16_t sl_local(void)
+{
+    return node_id;
+}
+
 uint8_t sl_busy(void)
 {
     return state != ST_IDLE;
@@ -171,18 +185,58 @@ uint8_t sl_send(uint16_t dst, uint8_t type, const uint8_t __xdata *payload, uint
 {
     if (state != ST_IDLE)
         return SL_ERR_BUSY;
+#ifdef SL_SEND_ONCE
+    if (type != SL_T_POLL && type != SL_T_DATA && type != SL_T_WDATA)
+#else
     if (type != SL_T_POLL && type != SL_T_DATA)
+#endif
         return SL_ERR_INVALID;
-    seq++;
-    req_len = sl_frame_build(req_frame, type, 0, node_id, seq, payload, len);
+    req_len = sl_frame_build(req_frame, type, 0, node_id, (uint8_t)(seq + 1), payload, len);
     if (!req_len)
         return SL_ERR_INVALID;
+#ifdef SL_SEND_ONCE
+    if (type == SL_T_WDATA) {
+        /* Last frame of a window: if the previous unacked frame is still on air,
+         * tell batch_step() to retry next turn instead of burning attempt 1. */
+        if (radio_send(dst, req_frame, req_len) != AXRADIO_ERR_NOERROR)
+            return SL_ERR_BUSY;
+        seq++;
+        req_dst = dst;
+        attempts = 1;
+        sl_stats.tx_req++;
+        sl_stats.tx_att++;
+        state = ST_WAIT;
+        arm_timer(SHELFHW_MS_TO_TICKS(SL_RSP_TIMEOUT_MS));
+        return SL_OK;
+    }
+#endif
+    seq++;
     req_dst = dst;
     attempts = 0;
     sl_stats.tx_req++;
     attempt();
     return SL_OK;
 }
+
+#ifdef SL_SEND_ONCE    /* hub only: its parameters would cost the tag internal RAM it lacks */
+uint8_t sl_send_once(uint16_t dst, uint8_t type, const uint8_t __xdata *payload, uint8_t len)
+{
+    uint8_t n;
+
+    if (state != ST_IDLE)
+        return SL_ERR_BUSY;         /* req_frame belongs to the request in flight */
+    n = sl_frame_build(req_frame, type, 0, node_id, (uint8_t)(seq + 1), payload, len);
+    if (!n)
+        return SL_ERR_INVALID;
+    /* the engine copies the frame into its own buffer, so req_frame is free again at once;
+     * it refuses while the previous frame is still going out */
+    if (radio_send(dst, req_frame, n) != AXRADIO_ERR_NOERROR)
+        return SL_ERR_BUSY;
+    seq++;
+    sl_stats.tx_att++;
+    return SL_OK;
+}
+#endif
 
 uint8_t sl_reply(const struct sl_rx __xdata *to, uint8_t type, const uint8_t __xdata *payload, uint8_t len)
 {
@@ -233,6 +287,43 @@ static void handle_rx(struct axradio_status __xdata *st)
             sl_stats.rx_stray++;
         }
         break;
+
+#ifdef SL_WINDOW
+    case SL_T_WDATA:
+        sl_stats.rx_ok++;
+        if (rx_info.len < SL_W_HDR) {
+            sl_stats.rx_bad++;
+            break;
+        }
+        rx_info.dup = sl_dedupe(rx_info.src, rx_info.seq);
+        if (rx_info.dup)
+            sl_stats.rx_dup++;
+        win_w0 = rx_info.payload[0];
+        if (!(win_w0 & SL_W_ANY) && (!win_valid || rx_info.payload[1] != win_id)) {
+            win_valid = 1;          /* a new window: count from its first frame */
+            win_id = rx_info.payload[1];
+            win_next = 0;
+        }
+        win_deliver = (uint8_t)(!rx_info.dup
+            && ((win_w0 & SL_W_ANY) || (win_w0 & SL_W_IDX) == win_next));
+        if (win_deliver && !(win_w0 & SL_W_ANY))
+            win_next++;
+        if (win_w0 & SL_W_ACK) {
+            /* Answer BEFORE calling on_rx(), matching SL_T_DATA: OP_ZEND runs
+             * eco_decode() (~0.5 s) and OP_FW_CHUNK writes flash, which would
+             * otherwise miss the hub's 60 ms ACK window and force whole-window retries. */
+            win_ack[0] = win_id;
+            win_ack[1] = win_next;
+            sl_reply(&rx_info, SL_T_ACK, win_ack, 2);
+        }
+        if (win_deliver && on_rx) {
+            rx_info.type = SL_T_DATA;   /* the application sees the inner DATA */
+            rx_info.payload += SL_W_HDR;
+            rx_info.len -= SL_W_HDR;
+            on_rx(&rx_info);
+        }
+        break;
+#endif
 
     default:    /* POLL, DATA */
         sl_stats.rx_ok++;

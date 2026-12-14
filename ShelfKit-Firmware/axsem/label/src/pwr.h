@@ -36,9 +36,11 @@ void pwr_init(void);
  * call at any time; pwr_init() does it. */
 void pwr_park_u5(void);
 
-/* Switch all selected transistors on / off. */
+/* Switch all selected transistors on / off. pwr_on() is idempotent and glitch-free if
+ * the rail is already on; pwr_is_on() reports whether it is already driven on. */
 void pwr_on(void);
 void pwr_off(void);
+uint8_t pwr_is_on(void);
 
 /* The hub's copy also has pwr_pulse(); the tag never used it and needs the code space. */
 

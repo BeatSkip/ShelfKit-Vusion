@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 MAX_EVENTS = 5000      # keep the newest N; the Logs screen never shows more
 MAX_BITMAPS = 64       # content store ceiling (each row ~15 KB of blobs)
 
@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS tags (
     nfc_url     TEXT,                  -- the link its NFC chip holds, as read back after writing it
     nfc_at      REAL,
     rail_off    INTEGER,               -- power mode the tag acknowledged (SM_OP_SET_RAIL): 1 = battery saver
+    radio       INTEGER,               -- radio profile the tag stores (SM_OP_SET_RADIO / its poll)
     created_at  REAL NOT NULL
 );
 
@@ -88,7 +89,10 @@ CREATE TABLE IF NOT EXISTS voltage (    -- every supply-voltage reading a tag ha
     hex_id TEXT NOT NULL,
     at     REAL NOT NULL,
     raw    INTEGER NOT NULL,           -- volts * 256, as the tag sends it
-    fw     TEXT                        -- the firmware the tag ran then, '1.1.0-49' (null: unknown)
+    fw     TEXT,                       -- the firmware the tag ran then, '1.1.0-49' (null: unknown)
+    sag    INTEGER,                    -- 1.1.0-63 hourly: rested minus receiver-on VDD, 1/256 V
+    temp   INTEGER,                    -- ... die temperature, deg C
+    esag   INTEGER                     -- ... rested minus mid-refresh VDD, 1/256 V
 );
 CREATE INDEX IF NOT EXISTS voltage_tag_at ON voltage(hex_id, at);
 CREATE INDEX IF NOT EXISTS voltage_at ON voltage(at);
@@ -175,6 +179,12 @@ class Store:
                 added += ["nfc_url TEXT", "nfc_at REAL"]
             if version <= 9:
                 added.append("rail_off INTEGER")
+            if version <= 10:
+                added.append("radio INTEGER")
+                columns = {row[1] for row in self._db.execute("PRAGMA table_info(voltage)")}
+                for column in ("sag INTEGER", "temp INTEGER", "esag INTEGER"):
+                    if columns and column.split()[0] not in columns:
+                        self._db.execute(f"ALTER TABLE voltage ADD COLUMN {column}")
             for column in added:
                 if column.split()[0] not in have:
                     self._db.execute(f"ALTER TABLE tags ADD COLUMN {column}")
@@ -328,9 +338,9 @@ class Store:
 
     def update_tag(self, hex_id: str, **fields) -> dict | None:
         """Set editable tag fields: alias, notes, grid_row, grid_col, battery, last_status, poll_s,
-        nfc_url, nfc_at, rail_off."""
+        nfc_url, nfc_at, rail_off, radio."""
         allowed = {"alias", "notes", "grid_row", "grid_col", "battery", "last_status", "poll_s",
-                   "nfc_url", "nfc_at", "rail_off"}
+                   "nfc_url", "nfc_at", "rail_off", "radio"}
         sets = {k: v for k, v in fields.items() if k in allowed}
         with self._lock:
             self._ensure_tag(hex_id, time.time())
@@ -448,7 +458,8 @@ class Store:
 
     # ── voltage history ────────────────────────────────────────────────────
     def add_voltage(self, hex_id: str, raw: int, at: float | None = None,
-                    fw: str | None = None) -> None:
+                    fw: str | None = None, sag: int | None = None, temp: int | None = None,
+                    esag: int | None = None) -> None:
         """Keep one supply-voltage reading (raw = volts * 256) of a tag, with the firmware it
         runs ('1.1.0-49'; by default the version it last reported)."""
         when = time.time() if at is None else at
@@ -459,8 +470,8 @@ class Store:
                     (hex_id,)).fetchone()
                 fw = row["version"] if row else None
             self._db.execute(
-                "INSERT INTO voltage(hex_id, at, raw, fw) VALUES(?,?,?,?)",
-                (hex_id, when, int(raw), fw)
+                "INSERT INTO voltage(hex_id, at, raw, fw, sag, temp, esag) VALUES(?,?,?,?,?,?,?)",
+                (hex_id, when, int(raw), fw, sag, temp, esag)
             )
             self._db.commit()
 

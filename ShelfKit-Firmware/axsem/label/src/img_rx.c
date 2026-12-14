@@ -16,6 +16,8 @@
 #include <libmf.h>
 #include <libmfwtimer.h>
 #include "epd.h"
+#include "flash.h"
+#include "fw_rx.h"
 #include "pwr.h"
 #include "shelf_config.h"
 #include "rail.h"
@@ -44,6 +46,7 @@ static uint16_t __xdata zgot;          /* compressed bytes of this plane receive
 #define REFRESH_TICK        SHELFHW_MS_TO_TICKS(100)
 #define REFRESH_START_N     30      /* 3 s for BUSY to leave idle */
 #define REFRESH_DONE_N      600     /* 60 s for the waveform: cold panels are slow */
+#define REFRESH_SAG_N       50      /* 5 s into the waveform: the supply sag is sampled */
 static uint8_t __xdata refreshing;
 static uint8_t __xdata r_seen;      /* BUSY has left idle */
 static uint8_t __xdata r_parked;
@@ -64,8 +67,12 @@ static void panel_off(void)
      * panel still powered, and never polled again (1.1.0-47, every tag that got a push). */
     spi_init();
     epd_sleep();                /* POF, then deep sleep */
-    if (!RAIL_HOLD())
-        pwr_off();              /* battery saver: cut the rail, nothing leaks into the idle panel */
+    if (!fw_rx_active() && !fw_dump_active()) {
+        if (!RAIL_HOLD())
+            pwr_off();          /* battery saver: cut the rail, nothing leaks into the idle panel */
+        else
+            extflash_power_down();  /* keep the shared SPI flash in DPD while the rail stays up */
+    }
     /* With SHELF_NFC_RAIL_HOLD the rail stays up, as it is from boot until the first image:
      * the NFC chip and the flash share it. Cutting it here left the panel, flash and NFC chip
      * fed through the chip selects, D/C and reset that the MCU still drives high, and that
@@ -91,11 +98,13 @@ static void abort_transfer(void)
 static void panel_power_on(void)
 {
     uint8_t i;
+    uint8_t was_on = pwr_is_on();
 
-    pwr_init();             /* PA5 becomes an output, driven off */
-    pwr_on();               /* ... then to its on level (low) */
-    for (i = 0; i < 100; i++)   /* let the rail ramp before the reset pulse */
-        delay(1000);
+    pwr_on();                   /* glitch-free when RAIL_HOLD already has PA5 driven on */
+    if (!was_on) {
+        for (i = 0; i < 100; i++)   /* let the rail ramp before the reset pulse */
+            delay(1000);
+    }
 }
 
 static void on_begin(void)
@@ -251,7 +260,10 @@ static void refresh_cb(struct wtimer_desc __xdata *desc)
     } else if (!epd_busy_active()) {
         refresh_done(EPD_BUSY_DONE);
         return;
-    } else if (++r_n >= REFRESH_DONE_N) {
+    } else if (++r_n == REFRESH_SAG_N) {
+        /* the battery under the panel's booster, the heaviest load that lasts seconds */
+        shelf_epd_sag = shelf_vdd_sag();
+    } else if (r_n >= REFRESH_DONE_N) {
         refresh_done(EPD_BUSY_TIMEOUT);
         return;
     }

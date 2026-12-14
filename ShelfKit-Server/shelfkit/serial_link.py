@@ -103,6 +103,7 @@ class SerialWorker:
 
     def __init__(self, spec: PortSpec, on_line: Callable[[str], None] | None = None) -> None:
         self.spec = spec
+        self.live_baud: int = spec.baud
         self.ser = None
         self.on_line = on_line
         self.error: str | None = None
@@ -130,6 +131,8 @@ class SerialWorker:
             return "closed"
         if self.lost:
             return "port lost"
+        if self.live_baud != self.spec.baud:
+            return f"open @ {self.live_baud} 8N1 (auto)"
         return f"open @ {self.spec.baud} 8N1"
 
     def open(self) -> None:
@@ -155,6 +158,7 @@ class SerialWorker:
                 return
 
             self.ser = ser
+            self.live_baud = self.spec.baud
             self._apply_lines()  # re-assert now the port is really open
             self._thread = threading.Thread(
                 target=self._reader, name=f"rx-{self.spec.name}", daemon=True
@@ -198,6 +202,21 @@ class SerialWorker:
         line left asserted holds the board in reset.
         """
         self.set_line(line, not getattr(self, line))
+
+    def set_baud(self, baud: int) -> bool:
+        """Change the open port's line speed in place without closing it, so RTS/DTR
+        never glitch. Returns False if closed or if the driver refuses that speed."""
+        with self._io_lock:
+            ser = self.ser
+            if ser is None or not ser.is_open:
+                return False
+            try:
+                ser.baudrate = int(baud)
+            except (serial.SerialException, OSError, ValueError) as exc:
+                self.error = str(exc)
+                return False
+            self.live_baud = int(baud)
+            return True
 
     # ── writing ────────────────────────────────────────────────────────────
     def write(self, data: bytes) -> bool:

@@ -37,7 +37,8 @@ uint8_t shelf_id_assign(uint16_t node_id) __reentrant;
  *     4      format version (1)
  *     5..6   idle check-in interval in seconds, little endian
  *     7      flags: bit 0 = rail off between uses ("battery saver", SM_OP_SET_RAIL);
- *            0 in records written before 1.1.0-62, which means "NFC tap" (rail held)
+ *            0 in records written before 1.1.0-62, which means "NFC tap" (rail held).
+ *            Bits 3:1 = radio profile (SM_OP_SET_RADIO, shelfradio.h), from 1.1.0-63.
  *     8..9   CRC-16 (the OTA one) of bytes 0..7
  * A missing or damaged record means "use the built-in default" (SHELF_POLL_IDLE_S).
  */
@@ -60,5 +61,12 @@ uint8_t shelf_cfg_set_poll(uint16_t seconds) __reentrant;
  * in that mode (nothing written), 2 when it was stored and the tag has to restart into it.
  */
 uint8_t shelf_cfg_set_rail(uint8_t off);
+
+/** The radio profile stored in the record (0 when there is none). */
+extern uint8_t __xdata shelf_radio_stored;
+
+/** Store a radio profile (SM_OP_SET_RADIO): 0 failed or no such profile, 1 already set,
+ *  2 stored - the caller restarts the tag onto it. */
+uint8_t shelf_cfg_set_radio(uint8_t p) __reentrant;
 
 #endif /* SHELF_ID_H */

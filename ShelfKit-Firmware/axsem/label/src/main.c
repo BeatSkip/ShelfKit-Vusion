@@ -25,12 +25,15 @@
 #include "pwr.h"
 #include "shelf_id.h"
 #include "rail.h"
+#include "shelfradio.h"
 #include "nfc_cfg.h"
 #include "epd.h"
+#include "flash.h"
 #include "spi.h"
+#include <libmfadc.h>
 
 static struct wtimer_desc __xdata poll_timer;
-static uint8_t __xdata poll_payload[SM_POLL_EXT2_LEN];
+static uint8_t __xdata poll_payload[SM_POLL_EXT4_LEN];
 static uint8_t __xdata poll_len;
 /* the poll for a tap carries the firmware version and the power figures; it stays set until
  * one such poll was acknowledged, so the 5 s follow-up repeats it if the first was lost */
@@ -74,6 +77,30 @@ static uint8_t __xdata nfc_fu;          /* this cycle is a follow-up: not a new 
 #endif
 static struct wtimer_desc __xdata listen_timer;
 static uint8_t __xdata radio_asleep;
+/* The battery: rested (before the receiver wakes) and loaded (right after, ~10 mA). The
+ * difference is the cell's internal resistance at work; the panel's is taken in img_rx.c. */
+uint16_t __xdata shelf_vdd_rest;
+uint8_t __xdata shelf_epd_sag = 0xFF;
+static uint8_t __xdata vdd_sag = 0xFF;
+static uint16_t __xdata vdd_load;
+static uint16_t __xdata diag_up;        /* uptime of the last extended poll */
+#define SHELF_DIAG_EVERY_S  3600        /* the extended poll once an hour, for the battery */
+
+/* How far VDD sits below the last rested reading, now, in 1/256 V (0..254). Reentrant and
+ * out of line: the arithmetic inside poll_cb() spilled into IRAM, which is full. */
+uint8_t shelf_vdd_sag(void) __reentrant
+{
+    vdd_load = shelfhw_measure_vdd();
+    if (vdd_load >= shelf_vdd_rest)
+        return 0;
+    vdd_load = shelf_vdd_rest - vdd_load;
+    return (vdd_load > 254u) ? 254 : (uint8_t)vdd_load;
+}
+
+static uint8_t die_temp(void) __reentrant
+{
+    return (uint8_t)((uint16_t)(adc_measure_temperature() + 128) >> 8);
+}
 
 /* Adaptive check-in (openepaperlink-style backoff): the configured interval is
  * only the starting point. `fails` counts consecutive unanswered polls and
@@ -312,6 +339,21 @@ void tag_radio_park(void)
 void tag_radio_park(void) {}
 #endif
 
+void tag_mc_radio(uint8_t on) __reentrant
+{
+#if SHELF_RADIO_SLEEP
+    if (on) {
+        wtimer0_remove(&listen_timer);      /* the window is the multicast's now */
+        if (radio_asleep && shelfhw_radio_wake() == AXRADIO_ERR_NOERROR)
+            radio_asleep = 0;
+    } else {
+        tag_radio_park();
+    }
+#else
+    (void)on;
+#endif
+}
+
 static void on_done(const struct sl_done __xdata *done)
 {
     /* a frame from the flash read-back: handled there, and not a poll result */
@@ -356,6 +398,18 @@ static void on_done(const struct sl_done __xdata *done)
         active_polls = 0;
         if (fails != 0xFFFF)
             fails++;
+        /* SM_OP_SET_RADIO put this tag on another profile: if the hub is not there (it didn't
+         * follow, or moved on later), try the original format, and back again after as many
+         * misses there. The switch takes effect at the next radio wake, which loads the
+         * registers and the channel from the profile. The next poll that gets through carries
+         * the version and the fallback flag. */
+        if (shelf_radio_stored && (fails % SM_RADIO_FALLBACK_FAILS) == 0) {
+            shelf_radio_select(shelf_radio_profile ? 0 : shelf_radio_stored);
+            nfc_info = 1;
+            log_puts("radio fallback, profile ");
+            log_dec(shelf_radio_profile);
+            log_nl();
+        }
         log_puts("poll FAILED after ");
         log_dec(done->attempts);
         log_puts(" attempts");
@@ -452,11 +506,10 @@ static void poll_cb(struct wtimer_desc __xdata *desc)
      * internal resistance, so with the receiver on (~12 mA with the CPU) it reads
      * 150-250 mV low - a full cell showed 2.75 V, which the server's curve calls half
      * empty. Here the cell has rested since the last poll and only the CPU is running. */
-    {
-        uint16_t vdd = shelfhw_measure_vdd();
-        poll_payload[SM_POLL_VDD_LO] = (uint8_t)vdd;
-        poll_payload[SM_POLL_VDD_HI] = (uint8_t)(vdd >> 8);
-    }
+    shelf_vdd_rest = shelfhw_measure_vdd();
+    poll_payload[SM_POLL_VDD_LO] = (uint8_t)shelf_vdd_rest;
+    poll_payload[SM_POLL_VDD_HI] = (uint8_t)(shelf_vdd_rest >> 8);
+    vdd_sag = 0xFF;
 
 #if SHELF_RADIO_SLEEP
     /* wake the radio for this poll and open the listening window */
@@ -470,6 +523,7 @@ static void poll_cb(struct wtimer_desc __xdata *desc)
             return;
         }
         radio_asleep = 0;
+        vdd_sag = shelf_vdd_sag();   /* a few ms later, receiver on: a steady ~10 mA step */
 #if !SHELF_LOG_MUTE
         /* P4: debug only - eight SPI reads and ~31 characters with the receiver on */
         {
@@ -496,7 +550,10 @@ static void poll_cb(struct wtimer_desc __xdata *desc)
     poll_payload[SM_POLL_RSSI] = (uint8_t)last_hub_rssi;
 
     poll_len = SM_POLL_LEN;
+    if ((uint16_t)(up - diag_up) >= SHELF_DIAG_EVERY_S)
+        nfc_info = 1;                       /* the hourly battery report */
     if (nfc_info) {
+        diag_up = up;
         /* only for the first poll after a reset and a poll the user started with a tap:
          * which firmware this is and how the battery is doing. Nothing extra goes over
          * the air on a normal poll. */
@@ -520,7 +577,17 @@ static void poll_cb(struct wtimer_desc __xdata *desc)
         poll_payload[SM_POLL_IMG_ST] = img_rx_last_status();
         poll_payload[SM_POLL_IMG_DS_LO] = (uint8_t)img_rx_last_ds();
         poll_payload[SM_POLL_IMG_DS_HI] = (uint8_t)(img_rx_last_ds() >> 8);
-        poll_len = SM_POLL_EXT2_LEN;
+        poll_payload[SM_POLL_RADIO] = shelf_radio_stored;
+        poll_payload[SM_POLL_FLAGS] = (uint8_t)((shelf_rail_off ? SM_PF_RAIL_OFF : 0)
+            | (shelf_radio_profile != shelf_radio_stored ? SM_PF_FALLBACK : 0)
+#if SHELF_NFC_POLL
+            | ((nfc_seen || nfc_fu) ? SM_PF_TAP : 0)
+#endif
+            );
+        poll_payload[SM_POLL_SAG] = vdd_sag;
+        poll_payload[SM_POLL_TEMP] = die_temp();
+        poll_payload[SM_POLL_EPD_SAG] = shelf_epd_sag;
+        poll_len = SM_POLL_EXT4_LEN;
     }
     if (sl_send(SL_NODE_HUB, SL_T_POLL, poll_payload, poll_len) != SL_OK) {
         log_puts("poll skipped, previous still in flight\r\n");
@@ -564,9 +631,11 @@ void main(void)
         nfc_cfg_fd();
 #if SHELF_NFC_RAIL_HOLD
         /* The rail is held from here on, so the panel is powered but idle until the
-         * first image: put it in deep sleep (power audit P1b). */
+         * first image: put it in deep sleep (power audit P1b), and keep the shared SPI
+         * flash in deep power-down (P1a). */
         spi_init();
         epd_boot_sleep();
+        extflash_power_down();
 #endif
     }
 #endif
@@ -577,6 +646,8 @@ void main(void)
     log_hex8(SHELF_NET_ID);
     log_puts(" dump=1");
     log_puts(shelf_rail_off ? " rail=off" : " rail=hold");
+    log_puts(" radio=");
+    log_dec(shelf_radio_stored);
     log_puts(" fw=");
     log_dec(SHELF_FW_MAJOR);
     log_puts(".");
@@ -587,6 +658,7 @@ void main(void)
     log_dec(SHELF_FW_BUILD);
     log_nl();
 
+    shelf_radio_select(shelf_radio_stored);  /* the profile kept in flash (0 = 868.3 MHz) */
     r = sl_init(node_id, SHELF_NET_ID, on_rx, on_done);
     if (r != AXRADIO_ERR_NOERROR) {
         log_puts("radio init failed, err=");
@@ -609,6 +681,13 @@ void main(void)
     log_nl();
     shelfhw_log_boot_done();
     shelfhw_led_pulse(SHELFHW_LED_BLUE, SHELFHW_LED_BOOT_PULSE_MS);
+#if SHELF_RADIO_SLEEP
+    /* sl_init() left the receiver on (~10 mA). Park it until the first poll wakes it, so
+     * that poll's battery reading is a rested one: with the receiver on through the boot
+     * second it read 150-350 mV low after every reset, OTA and battery change. */
+    shelfhw_radio_sleep();
+    radio_asleep = 1;
+#endif
 
     poll_timer.handler = poll_cb;
     /* The first poll after any reset - power-up, OTA update, watchdog - carries the firmware
@@ -645,8 +724,10 @@ void main(void)
             }
         }
 #endif
-        if (fw_dump_active())
+        if (fw_dump_active()) {
             fw_dump_step();
+            fw_mc_step();
+        }
         if ((img_rx_active() && !img_rx_refreshing()) || fw_rx_active() || fw_dump_active())
             shelfhw_poll_awake();
         else

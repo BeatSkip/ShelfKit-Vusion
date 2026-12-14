@@ -22,5 +22,9 @@ uint8_t fw_rx_active(void);
 uint8_t fw_dump_active(void);
 void fw_dump_step(void);
 uint8_t fw_dump_done(uint8_t result);
+void fw_mc_step(void);              /* main loop: sends a due multicast MISS report */
+
+/* main.c: radio on for a multicast window (1), or parked again after it (0) */
+void tag_mc_radio(uint8_t on) __reentrant;
 
 #endif /* FW_RX_H */
