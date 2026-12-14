@@ -1,0 +1,24 @@
+{
+  "name": "power-meter",
+  "board": "wch-ch552t",
+  "sources": [
+    "src"
+  ],
+  "includes": [
+    "include",
+    "../common/shelflink/inc"
+  ],
+  "defines": [
+    "FREQ_SYS=24000000UL"
+  ],
+  "libraries": [],
+  "build": {
+    "flags": [
+      "--xram-loc", "0x00D0",
+      "--xram-size", "816"
+    ],
+    "output_dir": "build",
+    "output_name": "firmware",
+    "hooks": {}
+  }
+}

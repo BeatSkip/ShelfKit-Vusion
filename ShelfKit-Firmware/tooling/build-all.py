@@ -54,6 +54,12 @@ works as a target name too, e.g. ``--targets axsem/hub``):
 * ``solum`` (solum/label: the Solum label with the ZBS243): SDCC, from its own board file.
 * ``silabs`` (silabs/label: the EFR32FG22 label): the Arm GNU toolchain, read from the
   project's ``gcc-project.json`` instead of ``sdcc-project.json``.
+* ``rp2350-hub`` (hubs/rp2350: the RP2350 hub with a CC2500 and a CC1101 on SPI): the Pico SDK
+  2.x with CMake and Ninja. The SDK comes from ``PICO_SDK_PATH`` or the newest
+  ``~/.pico-sdk/sdk/<version>``, picotool from ``picotool_DIR`` or ``~/.pico-sdk/picotool/<version>``.
+  Writes a ``.uf2`` (drag onto the RP2350's USB drive) beside the ``.hex``.
+* ``power-meter`` (power-meter: WCH CH552T + INA219 USB CDC power analyzer): SDCC, from its own
+  board file.
 * ``every``: all of the above.
 
 The release files keep their names: shelfkit-axsem, shelfkit-axsem-hub, bootloader,
@@ -92,13 +98,15 @@ SOURCE_SUFFIXES = {".c", ".asm", ".s", ".S"}
 # the name you pass to --targets -> folder under ShelfKit-Firmware/
 TARGETS = {"axsem": "axsem/label", "axsem-hub": "axsem/hub", "bootloader": "axsem/bootloader",
            "texas": "texas/label", "texas-hub": "texas/hub", "texas-hub-cc2531": "texas/hub-cc2531",
-           "g1probe": "texas/g1probe", "silabs": "silabs/label", "solum": "solum/label"}
+           "g1probe": "texas/g1probe", "silabs": "silabs/label", "solum": "solum/label",
+           "rp2350-hub": "hubs/rp2350", "power-meter": "power-meter"}
 # folder -> release file name (the label and the hub both call their build 'firmware', and the
 # names predate the platform folders, so they are fixed here rather than derived from the path)
 RELEASE = {"axsem/label": "shelfkit-axsem", "axsem/hub": "shelfkit-axsem-hub",
            "axsem/bootloader": "bootloader", "texas/label": "shelfkit-texas",
            "texas/hub": "shelfkit-texas-hub", "texas/hub-cc2531": "shelfkit-texas-hub-cc2531", "texas/g1probe": "shelfkit-g1probe",
-           "silabs/label": "shelfkit-silabs", "solum/label": "shelfkit-solum"}
+           "silabs/label": "shelfkit-silabs", "solum/label": "shelfkit-solum",
+           "hubs/rp2350": "shelfkit-rp2350-hub", "power-meter": "shelfkit-power-meter"}
 ALIASES = {"vusion": "axsem", "hub": "axsem-hub",           # the names before 2026-11-20
            **{folder: name for name, folder in TARGETS.items()}}
 GROUPS = {"all": ["axsem", "axsem-hub", "bootloader"], "every": list(TARGETS)}
@@ -360,12 +368,97 @@ def mem_usage(map_mem: Path) -> str:
 def stale_files(out_dir: Path, folder: str) -> list[Path]:
     """This target's earlier release files: <slug>-latest / <slug>-<version>, .hex and .map.
     Another target whose name starts the same (shelfkit-axsem-hub) is not matched."""
-    pattern = re.compile(rf"^{re.escape(slug(folder))}-(latest|\d[\w.\-]*)\.(hex|map)$")
+    pattern = re.compile(rf"^{re.escape(slug(folder))}-(latest|\d[\w.\-]*)\.(hex|map|uf2)$")
     return [path for path in out_dir.iterdir() if path.is_file() and pattern.match(path.name)]
 
 
 def is_arm(folder: str) -> bool:
     return (FIRMWARE / folder / "gcc-project.json").is_file()
+
+
+def is_pico(folder: str) -> bool:
+    """A Pico SDK (CMake) project: an RP2350 target."""
+    return (FIRMWARE / folder / "pico_sdk_import.cmake").is_file()
+
+
+def _newest_dir(parent: Path) -> Path | None:
+    def key(path: Path) -> tuple:
+        return tuple(int(n) for n in re.findall(r"\d+", path.name))
+    found = [p for p in parent.iterdir() if p.is_dir()] if parent.is_dir() else []
+    return max(found, key=key) if found else None
+
+
+def find_pico() -> dict[str, str]:
+    """cmake, ninja, the Pico SDK (2.x) and picotool, or SystemExit naming what is missing."""
+    import os
+    home = Path.home() / ".pico-sdk"
+    def major(path: str) -> int:
+        try:
+            text = (Path(path) / "pico_sdk_version.cmake").read_text(encoding="utf-8")
+        except OSError:
+            return 0
+        found = re.search(r"PICO_SDK_VERSION_MAJOR\s+(\d+)", text)
+        return int(found.group(1)) if found else 0
+
+    # PICO_SDK_PATH often still names a 1.x install, which cannot build for the RP2350
+    candidates = [os.environ.get("PICO_SDK_PATH") or "", str(_newest_dir(home / "sdk") or "")]
+    sdk = next((c for c in candidates if c and major(c) >= 2), "")
+    if not sdk:
+        raise SystemExit("cannot find the Pico SDK 2.x: set PICO_SDK_PATH or clone it into "
+                         f"{home / 'sdk' / '<version>'} (with lib/tinyusb)")
+    picotool = os.environ.get("picotool_DIR")
+    if not picotool:
+        newest = _newest_dir(home / "picotool")
+        picotool = str(newest / "picotool") if newest else ""
+    cmake = shutil.which("cmake")
+    ninja = shutil.which("ninja")
+    if not ninja:
+        candidates = sorted(Path(r"C:\Program Files\Raspberry Pi").glob("Pico SDK v*/ninja/ninja.exe"))
+        candidates += sorted(home.glob("ninja/*/ninja.exe"))
+        ninja = str(candidates[-1]) if candidates else None
+    if not cmake or not ninja:
+        raise SystemExit("the rp2350 targets need cmake and ninja on PATH")
+    return {"sdk": sdk, "picotool": picotool, "cmake": cmake, "ninja": ninja}
+
+
+# ── one Pico SDK (CMake) target ────────────────────────────────────────────
+def build_pico_target(folder: str, out_dir: Path, version: str | None,
+                      stamp: list[str] | None = None, extra: list[str] | None = None) -> dict:
+    """Configures and builds in <target>/build (git-ignored), then copies the .uf2 and an
+    Intel HEX of the .elf (for the version check) to the output folder."""
+    root = FIRMWARE / folder
+    tools = find_pico()
+    work = root / "build"
+    print(f"\n=== {folder}  (Pico SDK {tools['sdk']}, cmake + ninja) ===")
+    configure = [tools["cmake"], "-S", str(root), "-B", str(work), "-G", "Ninja",
+                 f"-DCMAKE_MAKE_PROGRAM={tools['ninja']}", f"-DPICO_SDK_PATH={tools['sdk']}",
+                 *(stamp or []), f"-DHUB_DEFINES={';'.join(extra or [])}"]
+    if tools["picotool"]:
+        configure.append(f"-Dpicotool_DIR={tools['picotool']}")
+    run(configure, "cmake configure")
+    run([tools["ninja"], "-C", str(work)], "ninja")
+    elfs = [p for p in work.glob("*.elf")]
+    if len(elfs) != 1:
+        raise SystemExit(f"{work}: expected one .elf, found {[p.name for p in elfs]}")
+    elf = elfs[0]
+    hex_file = out_dir / f"{build_stem(slug(folder), version)}.hex"
+    uf2 = hex_file.with_suffix(".uf2")
+    run([find_arm("objcopy"), "-O", "ihex", str(elf), str(hex_file)], "objcopy")
+    shutil.copyfile(elf.with_suffix(".uf2"), uf2)
+    if elf.with_suffix(".elf.map").is_file():
+        shutil.copyfile(elf.with_suffix(".elf.map"), hex_file.with_suffix(".map"))
+    sized = subprocess.run([find_arm("size"), str(elf)], capture_output=True, text=True)
+    code, usage = 0, ""
+    try:
+        text, data, bss = (int(v) for v in sized.stdout.splitlines()[1].split()[:3])
+        code = text + data
+        usage = f"flash {code}, ram {data + bss}"
+    except (IndexError, ValueError):
+        pass
+    digest = hashlib.sha256(uf2.read_bytes()).hexdigest()[:16]
+    print(f"  -> {display(uf2)}  {uf2.stat().st_size} bytes  sha256:{digest}  {usage}")
+    return {"target": folder, "hex": hex_file, "bytes": uf2.stat().st_size, "sha256": digest,
+            "usage": usage, "code": code}
 
 
 # ── one Arm (GCC) target ───────────────────────────────────────────────────
@@ -423,6 +516,8 @@ def build_arm_target(folder: str, out_dir: Path, version: str | None,
 # ── one target ─────────────────────────────────────────────────────────────
 def build_target(folder: str, out_dir: Path, version: str | None, clean: bool,
                  stamp: list[str] | None = None, extra: list[str] | None = None) -> dict:
+    if is_pico(folder):
+        return build_pico_target(folder, out_dir, version, stamp, extra)
     if is_arm(folder):
         return build_arm_target(folder, out_dir, version, stamp, extra)
     root = FIRMWARE / folder
@@ -653,8 +748,18 @@ def main(argv: list[str] | None = None) -> int:
     chosen = list(dict.fromkeys(TARGETS[w] for w in wanted))
 
     # every toolchain first, so a missing one stops the run before anything is deleted
-    if any(not is_arm(folder) for folder in chosen):
+    if any(not is_arm(folder) and not is_pico(folder) for folder in chosen):
         print(f"SDCC {find_tool('sdcc')}")
+    if any(is_pico(folder) for folder in chosen):
+        try:
+            print(f"PICO {find_pico()['sdk']}")
+            find_arm("gcc")
+        except SystemExit as exc:
+            skipped = [folder for folder in chosen if is_pico(folder)]
+            chosen = [folder for folder in chosen if not is_pico(folder)]
+            if not chosen:
+                raise
+            print(f"\n!!! skipping {', '.join(skipped)}: {exc}\n")
     if any(is_arm(folder) for folder in chosen):
         try:
             print(f"GCC  {find_arm('gcc')}")

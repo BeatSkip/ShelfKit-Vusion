@@ -1,0 +1,24 @@
+{
+  "name": "WCH CH552T",
+  "vendor": "WCH",
+  "build": {
+    "cpu": "mcs51",
+    "mcu": "wch-ch552t",
+    "f_cpu": "24000000UL",
+    "extra_flags": [],
+    "memory": {
+      "size_iram": 256,
+      "size_xram": 1024,
+      "size_code": 14336
+    },
+    "memory_model": "small",
+    "sdcc": {
+      "target": "mcs51"
+    }
+  },
+  "upload": {
+    "maximum_size": 14336,
+    "maximum_ram_size": 1024,
+    "protocol": "wchisp"
+  }
+}

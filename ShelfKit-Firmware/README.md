@@ -21,6 +21,9 @@ ShelfKit-Firmware/
     label/
   solum/                 Solum labels: ZBS243 (8051 + 2.4 GHz 802.15.4 radio), SDCC
     label/
+  hubs/                  standalone hubs: a USB MCU + radio modules, no tag hardware
+    rp2350/              RP2350 + CC2500 (2.4 GHz hub) + CC1101 (sub-GHz sniffer), Pico SDK 2.x
+  power-meter/           standalone bench power analyzer: WCH CH552T + INA219 over USB CDC, SDCC
   boards/                board definitions (CPU, memory sizes, model), one per chip
   common/                code every platform compiles
     shelflink/           the ShelfLink frame format: sl_proto.c, shelflink.h, shelfmsg.h, shelfver.h
@@ -43,6 +46,8 @@ Every target is a **self-contained project**: its own `src/`, `include/` and `sd
 | `texas/g1probe/` | Pin finder | Finds the SES-imagotag G1 4.4" display co-processor pins (EN/CS/CLK/MOSI/BUSY) and draws them on the panel — see [its README](texas/g1probe/README.md) and [ses-imagotag-g1-4.4.md](../Documentation/ses-imagotag-g1-4.4.md) |
 | `silabs/label/` | Label (skeleton) | Silicon Labs **EFR32FG22** tags (Cortex-M33 + 2.4 GHz radio), Arm GCC (`gcc-project.json`). Builds once `arm-none-eabi-gcc` is installed; no drivers yet, placeholder pins. Needs a 2.4 GHz hub — see [its README](silabs/label/README.md) |
 | `solum/label/` | Label (skeleton) | Solum / SoluM labels with the **ZBS243** (8051 + 2.4 GHz 802.15.4 radio, no public datasheet), SDCC. Builds; no clock, radio or panel driver yet, placeholder pins and SoC registers. Needs a 2.4 GHz hub — see [its README](solum/label/README.md) |
+| `hubs/rp2350/` | Hub (RP2350) | USB to an RP2350 with a CC2500 and a CC1101 on SPI: port 1 is a full 2.4 GHz hub for the CC2510 tags (same host protocol), port 2 a receive-only CC1101 sniffer that tests whether the Axsem fleet can be heard without an AX8052. Pico SDK 2.x; built, not yet run on hardware. See [its README](hubs/rp2350/README.md) and [hubs/README.md](hubs/README.md) |
+| `power-meter/` | Power meter (CH552T + INA219) | Standalone USB CDC power analyzer for Axsem tags and other MCUs: microsecond-timestamped CSV streaming, on-chip charge (µAs) & average current integrator, two high-Z digital marker inputs, runtime shunt/PGA/ADC/tare config, and software ROM bootloader entry. SDCC; built, not yet run on hardware — see [its README](power-meter/README.md) |
 | `tooling/` | Host scripts | The flasher, `build-all.py` (every target into `Release/`), the OTA sender, `set-id.py` and `flash-read.py` (see [tooling/README.md](tooling/README.md)) |
 | `axsem/bootloader/` | AX8052 serial bootloader | Flash-resident UART bootloader (Axsem V1.1, 38400 baud, at `0xD800`) that erases and programs the application area and jumps to it, and applies an over-the-air image staged in the tag's SPI flash |
 

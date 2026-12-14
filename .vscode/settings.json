@@ -2,5 +2,6 @@
     "sdcc.comPort": "COM3",
     "sdcc.monitorBaud": 115200,
     "sdcc.monitorEol": "lf",
-    "sdcc.buildMode": "release"
+    "sdcc.buildMode": "release",
+    "cmake.sourceDirectory": "E:/Claude workspace/Axsem-basic-cleanup/ShelfKit-Firmware/hubs/rp2350"
 }
