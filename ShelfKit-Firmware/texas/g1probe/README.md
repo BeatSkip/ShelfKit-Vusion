@@ -1,9 +1,11 @@
 # texas/g1probe — find the G1 4.4" pins on the board itself
 
+> Fleet name: **Io (pin finder)**. Board card and which firmware goes where: [Documentation/fleet/io.md](../../../Documentation/fleet/io.md)
+
 No public CC2510 pin map exists for the SES-imagotag G1 4.4". This firmware finds the five
 pins of the display co-processor link (EN, CS, CLK, MOSI, BUSY) by trying them, and proves
 the answer by drawing it on the panel. Background:
-[Documentation/ses-imagotag-g1-4.4.md](../../../Documentation/ses-imagotag-g1-4.4.md).
+[Documentation/fleet/io.md](../../../Documentation/fleet/io.md).
 
 1. **Hypotheses** (seconds): EN P0_0+P1_0, CS P0_1, BUSY P1_2, CLK/MOSI on the USART0 alt.1
    or USART1 alt.2 pins, EN active high then low.

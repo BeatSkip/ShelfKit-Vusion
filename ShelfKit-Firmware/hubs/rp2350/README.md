@@ -1,5 +1,7 @@
 # hubs/rp2350: ShelfKit hub on an RP2350 (CC2500 + CC1101)
 
+> Fleet name: **Voyager**. Board card and which firmware goes where: [Documentation/fleet/voyager.md](../../../Documentation/fleet/voyager.md)
+
 ```
 ShelfKit-Server (PC) --USB--> RP2350 --SPI0--> CC2500  2.4 GHz  CC2510 tags (SES-imagotag G1)
                                      --SPI1--> CC1101  868 MHz  Axsem tags (receive-only sniffer for now)

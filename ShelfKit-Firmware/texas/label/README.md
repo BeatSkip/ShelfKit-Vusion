@@ -1,8 +1,10 @@
 # texas/label — tag firmware for the SES-imagotag G1 4.4" BWR (CC2510)
 
+> Fleet name: **Io**. Board card and which firmware goes where: [Documentation/fleet/io.md](../../../Documentation/fleet/io.md)
+
 **Status: written, not yet run on a tag.** It builds; the pins in
 [`include/board.h`](include/board.h) are still the unverified first guess until
-[`../g1probe`](../g1probe/README.md) has run ([hardware notes](../../../Documentation/ses-imagotag-g1-4.4.md)).
+[`../g1probe`](../g1probe/README.md) has run ([hardware notes](../../../Documentation/fleet/io.md)).
 
 What it does:
 

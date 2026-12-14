@@ -1,5 +1,7 @@
 # ShelfKit Power Meter (WCH CH552T + TI INA219)
 
+> Fleet name: **Hubble**. Board card and which firmware goes where: [Documentation/fleet/hubble.md](../../Documentation/fleet/hubble.md)
+
 Standalone USB power analyzer firmware for profiling ShelfKit tags (starting with the AX8052F143
 Axsem labels) and other low-power MCU boards.
 

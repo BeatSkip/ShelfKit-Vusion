@@ -1,5 +1,7 @@
 # axsem/hub — the hub target
 
+> Fleet name: **Galileo**. Board card and which firmware goes where: [Documentation/fleet/galileo.md](../../../Documentation/fleet/galileo.md)
+
 The hub half of ShelfKit: it listens permanently, **answers every tag poll** (the answer *is* the
 acknowledgement), and **forwards images from the host to the tag that just spoke**. Everything the
 host knows about the fleet arrives on this board's UART.

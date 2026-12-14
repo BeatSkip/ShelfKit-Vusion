@@ -1,6 +1,25 @@
-# SES-imagotag V300 7.4" BWRY (GU140) — hardware notes
+# Ganymede — SES-imagotag V300 7.4" BWRY
 
-Sources: the board photos in [photos/](photos/) (IMG20261208202615 … IMG20261208204840) and
+| | |
+|---|---|
+| **Name** | Ganymede (Jupiter = SES-imagotag) |
+| **Kind** | tag |
+| **Model** | V300 7.4 BWRY GU140, FCC model EDG3-0740-A, PCB RFRTx026D |
+| **MCU** | Silicon Labs EFR32FG22C121F256GM40 (Cortex-M33, 256 KB flash, 32 KB RAM), HFXO 38.4 MHz |
+| **Radio** | EFR32 RAIL, IEEE 802.15.4 O-QPSK 250 kbit/s, ch 25 (2475 MHz), PAN 0x535A (`texas/shared/cc_rf/inc/cc_rf.h`) |
+| **Panel** | Pervasive Displays E2741QS0B3, 7.4" black/white/red/yellow (Spectra 4), 24-pin FPC |
+| **Power** | 4× CR2450 |
+| **Firmware** | `ShelfKit-Firmware/silabs/label` (build-all `silabs`, alias `ganymede`) |
+| **Release file** | `shelfkit-silabs-latest.hex` |
+| **Flash with** | SWD on the two back pads (SWCLK PA01, SWDIO PA02) + nRESET: J-Link / Simplicity Commander, or an RP2040/RP2350 running debugprobe. The first step is a mass-erase unlock, which removes the stock firmware for good. |
+| **Talks to** | Juno |
+| **Status** | Research only. `silabs/label` is a skeleton (no radio or panel driver, placeholder pins), now buildable with arm-none-eabi-gcc 14.2. No working SWD probe yet (2026-12-14). |
+| **Units** | none flashed |
+| **Skill / deep docs** | the notes below; `silabs/label` README |
+
+## Research notes
+
+Sources: the board photos in [photos/](../photos/) (IMG20261208202615 … IMG20261208204840) and
 public reverse-engineering work on the same PCB (RFRTx026D):
 - dovjonu's OpenEPaperLink port: <https://gist.github.com/dovjonu/eb298c18211ce074800050219e103dd5>
   (`rfrtx026d-oepl-wip.patch`: `oepl_efr32_hwtypes.c` pin map, `oepl_display_driver_pdbwry.c`)
@@ -10,14 +29,14 @@ public reverse-engineering work on the same PCB (RFRTx026D):
 
 Nothing here is measured on our own tags yet.
 
-## Label and board
+### Label and board
 
 - Label: **V300 7.4 BWRY GU140**, ID `9900E713`, S/N `07M74S03308-P511543243`, made in Vietnam.
   FCC model **EDG3-0740-A** (FCC ID 2ACQM-EDG3-0740-A).
 - PCB **RFRTx026D** (imagotag), L-shaped, 2 layers, 4× CR2450.
 - Not to be confused with the E300 / `EDB2-*` tags (Qualcomm QCC710, BLE).
 
-## MCU
+### MCU
 
 **EFR32FG22C121**, marking `FG22 C121GG CD2G5G 2527` (ours: week 27 of 2025). QFN40, 26 GPIOs.
 The marking does not tell the flash size: RFRTx026D units read back **256 KB**
@@ -33,13 +52,13 @@ The marking does not tell the flash size: RFRTx026D units read back **256 KB**
 - SWD: **SWCLK PA01** (pin 22), **SWDIO PA02** (pin 23): the two small test pads on the back,
   just below the LEDs. **nRESET** (pin 11) has no pad: a via/trace left of the SWD pads.
   The four open vias are battery contacts. Marked on our board in
-  [photos/v300-swd-pads.png](photos/v300-swd-pads.png) (positions transferred from TenOfNine's
+  [photos/v300-swd-pads.png](../photos/v300-swd-pads.png) (positions transferred from TenOfNine's
   `pcb-bottom-swd-pads-22-23.webp` and dovjonu's `rfrtx026d_swd_wiring.jpg`; nRESET approximate).
 - Probe: a Raspberry Pi Pico with the `debugprobe` firmware (CMSIS-DAP) works; dovjonu used
   GP2 SWCLK, GP3 SWDIO, GP1 nRESET, 3V3 + GND on the battery contacts. Simplicity Commander
   needs a J-Link, so with a Pico use pyOCD (DCI unlock: georgestephanis `scripts/dci.py erase`).
 
-## Pins (from the OEPL port, bench-verified there)
+### Pins (from the OEPL port, bench-verified there)
 
 | GPIO | function | notes |
 |---|---|---|
@@ -61,7 +80,7 @@ The marking does not tell the flash size: RFRTx026D units read back **256 KB**
 
 No buttons. Battery voltage via IADC0 on AVDD (no pin).
 
-## Panel
+### Panel
 
 Pervasive Displays 7.4" BWRY "Medium" (Spectra 4), **E2741QS0B3**, 24-pin FPC.
 - **480 × 800** native (800 × 480 landscape), one plane of 2 bits per pixel, MSB first:
@@ -75,15 +94,15 @@ Pervasive Displays 7.4" BWRY "Medium" (Spectra 4), **E2741QS0B3**, 24-pin FPC.
 - Reference code: Pervasive's `Pervasive_BWRY_Medium.cpp` and app note "BWRY Medium update
   procedure", and `oepl_display_driver_pdbwry.c`.
 
-## Radio and the ShelfKit hub
+### Radio and the ShelfKit hub
 
 The stock firmware uses a proprietary, encrypted 2.4 GHz FSK protocol (11 channels of 1 MHz);
 nothing about it is public. ShelfKit replaces it: the FG22 runs IEEE 802.15.4 O-QPSK through
 RAIL (`RAIL_IEEE802154_Config2p4GHzRadio`), proven on this exact board by the OEPL port. The
-hub is a CC2531 USB stick: [ShelfKit-Firmware/texas/hub-cc2531](../ShelfKit-Firmware/texas/hub-cc2531/README.md)
+hub is a CC2531 USB stick: [ShelfKit-Firmware/texas/hub-cc2531](../../ShelfKit-Firmware/texas/hub-cc2531/README.md)
 (channel 25, PAN `0x535A`, plain 802.15.4 data frames carrying ShelfLink).
 
-## To do
+### To do
 
 1. Solder SWD (+ nRESET, GND, 3 V) to a J-Link; `commander security status`; read DEVINFO.
 2. Unlock (mass erase, irreversible), then bring-up: LED blink, panel OTP read, one refresh.

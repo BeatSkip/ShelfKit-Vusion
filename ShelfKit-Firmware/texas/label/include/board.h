@@ -4,7 +4,7 @@
  *
  * The panel is not on the CC2510: an NXP LPC1114F/302 (with its own MX25V8006E flash) drives
  * the 400x300 BWR e-paper and takes the picture over a 5-wire link, see
- * texas/shared/g1epd/inc/g1epd.h and Documentation/ses-imagotag-g1-4.4.md.
+ * texas/shared/g1epd/inc/g1epd.h and Documentation/fleet/io.md.
  *
  * PIN STATUS: UNVERIFIED. The values below are the first hypothesis of the pin finder
  * (texas/g1probe), from a visual trace of atc1441's annotated board photo. Replace them with

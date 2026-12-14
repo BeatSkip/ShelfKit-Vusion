@@ -1,6 +1,6 @@
 # The ShelfKit boards: Vusion 2.6" tag and hub
 
-Sources: `Documentation/signal-list.md`, `ses-imagotag-vusion.md`, `pa2-pa5-findings.md`, `nfc-field-detect.md`,
+Sources: `Documentation/signal-list.md`, `fleet/europa.md`, `pa2-pa5-findings.md`, `nfc-field-detect.md`,
 `wireless-link.md`, `ota-update.md`, `power-*.md`, `ShelfKit-Firmware/*/README.md`, `tooling/README.md`.
 The project docs are the record of what was measured on hardware. When this file and a doc disagree, read the doc
 and the code. When a doc and the code disagree, the code (and `shelf_config.h`) is what runs.

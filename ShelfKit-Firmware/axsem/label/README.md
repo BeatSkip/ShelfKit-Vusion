@@ -1,5 +1,7 @@
 # axsem/label — the tag firmware for Axsem AX8052F143 tags
 
+> Fleet name: **Europa**. Board card and which firmware goes where: [Documentation/fleet/europa.md](../../../Documentation/fleet/europa.md)
+
 The battery tag half of ShelfKit: it **polls the hub** every couple of minutes and, when the hub has
 content for it, **receives an image and refreshes the panel**. It drives nothing else — the hub
 drives, the tag listens.

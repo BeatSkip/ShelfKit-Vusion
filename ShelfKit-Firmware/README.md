@@ -1,5 +1,9 @@
 # ShelfKit-Firmware — one folder per chip platform
 
+> **Which board needs which firmware?** See [Documentation/fleet/README.md](../Documentation/fleet/README.md).
+> Boards have fleet names (Europa = Vusion 2.6", Io = G1 4.4", Ganymede = V300 7.4", Galileo /
+> Juno / Voyager = hubs, Hubble = power meter), and `build-all.py --targets` accepts them.
+
 The firmware that runs on the boards, grouped by chip platform, because each platform has its own
 toolchain, vendor code and radio (a hub can only talk to labels with the same radio):
 
@@ -43,7 +47,7 @@ Every target is a **self-contained project**: its own `src/`, `include/` and `sd
 | `texas/label/` | Label (skeleton) | TI **CC2510** tags (8051 + 2.4 GHz radio), SDCC. Builds; no radio or panel driver yet, placeholder pins. Needs a 2.4 GHz hub of its own — see [its README](texas/label/README.md) |
 | `texas/hub/` | Hub (CC2510) | The 2.4 GHz hub for CC2510 tags on a CC2510 + USB-serial adapter; same host protocol as `axsem/hub`, so the server drives it unchanged. Built, not yet run on hardware — see [its README](texas/hub/README.md) |
 | `texas/hub-cc2531/` | Hub (CC2531) | The hub for the EFR32FG22 tags (V300 7.4" BWRY) on a CC2531 USB stick: the same `main.c` and host protocol, with IEEE 802.15.4 frames (channel 25, PAN 0x535A) and the stick's own USB as a CDC serial port. Built, not yet run on hardware — see [its README](texas/hub-cc2531/README.md) |
-| `texas/g1probe/` | Pin finder | Finds the SES-imagotag G1 4.4" display co-processor pins (EN/CS/CLK/MOSI/BUSY) and draws them on the panel — see [its README](texas/g1probe/README.md) and [ses-imagotag-g1-4.4.md](../Documentation/ses-imagotag-g1-4.4.md) |
+| `texas/g1probe/` | Pin finder | Finds the SES-imagotag G1 4.4" display co-processor pins (EN/CS/CLK/MOSI/BUSY) and draws them on the panel — see [its README](texas/g1probe/README.md) and [fleet/io.md](../Documentation/fleet/io.md) |
 | `silabs/label/` | Label (skeleton) | Silicon Labs **EFR32FG22** tags (Cortex-M33 + 2.4 GHz radio), Arm GCC (`gcc-project.json`). Builds once `arm-none-eabi-gcc` is installed; no drivers yet, placeholder pins. Needs a 2.4 GHz hub — see [its README](silabs/label/README.md) |
 | `solum/label/` | Label (skeleton) | Solum / SoluM labels with the **ZBS243** (8051 + 2.4 GHz 802.15.4 radio, no public datasheet), SDCC. Builds; no clock, radio or panel driver yet, placeholder pins and SoC registers. Needs a 2.4 GHz hub — see [its README](solum/label/README.md) |
 | `hubs/rp2350/` | Hub (RP2350) | USB to an RP2350 with a CC2500 and a CC1101 on SPI: port 1 is a full 2.4 GHz hub for the CC2510 tags (same host protocol), port 2 a receive-only CC1101 sniffer that tests whether the Axsem fleet can be heard without an AX8052. Pico SDK 2.x; built, not yet run on hardware. See [its README](hubs/rp2350/README.md) and [hubs/README.md](hubs/README.md) |

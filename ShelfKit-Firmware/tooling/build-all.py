@@ -62,6 +62,9 @@ works as a target name too, e.g. ``--targets axsem/hub``):
   board file.
 * ``every``: all of the above.
 
+Every target also answers to its fleet name (Documentation/fleet/README.md): ``europa``,
+``io``, ``ganymede``, ``saturn``, ``galileo``, ``juno``, ``voyager``, ``hubble``.
+
 The release files keep their names: shelfkit-axsem, shelfkit-axsem-hub, bootloader,
 shelfkit-texas, shelfkit-silabs and shelfkit-solum (``-latest.hex`` or ``-<version>.hex``), plus
 shelfkit-axsem-full for the bootloader + label bundle.
@@ -107,7 +110,12 @@ RELEASE = {"axsem/label": "shelfkit-axsem", "axsem/hub": "shelfkit-axsem-hub",
            "texas/hub": "shelfkit-texas-hub", "texas/hub-cc2531": "shelfkit-texas-hub-cc2531", "texas/g1probe": "shelfkit-g1probe",
            "silabs/label": "shelfkit-silabs", "solum/label": "shelfkit-solum",
            "hubs/rp2350": "shelfkit-rp2350-hub", "power-meter": "shelfkit-power-meter"}
+# The fleet names (Documentation/fleet/README.md): one moon per tag firmware, a probe per hub
+FLEET_NAMES = {"europa": "axsem", "io": "texas", "ganymede": "silabs", "saturn": "solum",
+               "galileo": "axsem-hub", "juno": "texas-hub-cc2531", "voyager": "rp2350-hub",
+               "hubble": "power-meter"}
 ALIASES = {"vusion": "axsem", "hub": "axsem-hub",           # the names before 2026-11-20
+           **FLEET_NAMES,
            **{folder: name for name, folder in TARGETS.items()}}
 GROUPS = {"all": ["axsem", "axsem-hub", "bootloader"], "every": list(TARGETS)}
 AXSEM_TAG = TARGETS["axsem"]

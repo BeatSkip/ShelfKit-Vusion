@@ -1,5 +1,7 @@
 # texas/hub — ShelfKit hub on a CC2510 USB adapter (2.4 GHz)
 
+> Fleet name: **no name: no hardware owned; Voyager serves Io**. Board card and which firmware goes where: [Documentation/fleet/README.md](../../../Documentation/fleet/README.md)
+
 The hub for CC2510 tags (the SES-imagotag G1 4.4"). It does what `axsem/hub` does and speaks
 **the same host protocol**, so ShelfKit-Server drives it unchanged: add it as a hub pane on
 the adapter's serial port, 115200 baud.

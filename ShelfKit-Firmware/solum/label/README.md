@@ -1,5 +1,7 @@
 # solum/label — label firmware for Solum ZBS243 labels (skeleton)
 
+> Fleet name: **Saturn**. Board card and which firmware goes where: [Documentation/fleet/saturn.md](../../../Documentation/fleet/saturn.md)
+
 **Status: a buildable skeleton.** It compiles and links, and nothing more is promised: no
 clock setup, no radio, no panel, no flash, no sleep, no OTA yet. No label model has been
 chosen, so the pins in [`include/board.h`](include/board.h) are placeholders marked

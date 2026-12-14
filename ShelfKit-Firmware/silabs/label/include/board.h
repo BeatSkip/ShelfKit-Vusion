@@ -4,7 +4,7 @@
  *
  * Pins from the OpenEPaperLink port for this board (dovjonu, bench-verified) and
  * TenOfNine's continuity measurements; not yet checked on our own tags. Details and
- * sources: Documentation/ses-imagotag-v300-7.4.md. Pins are port + pin
+ * sources: Documentation/fleet/ganymede.md. Pins are port + pin
  * (gpioPortA = 0, B = 1, C = 2, D = 3), the way emlib's GPIO_PinModeSet() takes them.
  */
 

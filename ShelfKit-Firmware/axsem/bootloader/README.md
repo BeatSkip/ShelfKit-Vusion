@@ -1,5 +1,7 @@
 # Bootloader — the AXSEM serial bootloader (V1.1)
 
+> Fleet name: **Europa (bootloader)**. Board card and which firmware goes where: [Documentation/fleet/europa.md](../../../Documentation/fleet/europa.md)
+
 The flash-resident serial bootloader: it speaks the AX8052 bootloader protocol on UART0 (38400 8N1)
 so an application can be uploaded as Intel HEX without a debug adapter, and it jumps to the
 application at reset when one is installed.

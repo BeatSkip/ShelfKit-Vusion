@@ -1,7 +1,9 @@
 # texas/hub-cc2531 — the 802.15.4 hub on a CC2531 USB stick
 
+> Fleet name: **Juno**. Board card and which firmware goes where: [Documentation/fleet/juno.md](../../../Documentation/fleet/juno.md)
+
 **Status: builds, not yet run on hardware.** The hub for the EFR32FG22 tags (SES-imagotag
-V300 7.4" BWRY, see [Documentation/ses-imagotag-v300-7.4.md](../../../Documentation/ses-imagotag-v300-7.4.md))
+V300 7.4" BWRY, see [Documentation/fleet/ganymede.md](../../../Documentation/fleet/ganymede.md))
 on a TI **CC2531** USB dongle (CC2531EMK or a clone, the common Zigbee sniffer stick).
 
 It is the CC2510 hub ([`texas/hub`](../hub/README.md)) with three parts swapped:

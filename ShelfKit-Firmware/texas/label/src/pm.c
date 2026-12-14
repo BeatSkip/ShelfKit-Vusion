@@ -2,7 +2,7 @@
  * @file pm.c
  * @brief CC2510 power mode 2 between check-ins, see pm.h
  *
- * Follows TI's documented sequence (research notes in Documentation/ses-imagotag-g1-4.4.md):
+ * Follows TI's documented sequence (research notes in Documentation/fleet/io.md):
  * - SWRZ014D issue 1 ("part may hang in power mode"): enter PM2 from the HS RC oscillator
  *   with the 26 MHz crystal powered down and the flash cache off, and write SLEEP through a
  *   DMA block transfer started right before PCON.IDLE, so SLEEP.MODE is cleared on wake.

@@ -1,9 +1,28 @@
-# SES-imagotag G1 4.4" BWR: hardware notes
+# Io — SES-imagotag G1 4.4" BWR
+
+| | |
+|---|---|
+| **Name** | Io (Jupiter = SES-imagotag) |
+| **Kind** | tag |
+| **Model** | G1 4.4" BWR, PCB RFRTx006H |
+| **MCU** | TI CC2510F32 (8051, 32 KB flash, 4 KB RAM) for the radio, plus an NXP LPC1114F/302 display co-processor with its own MX25V8006E flash. The CC2510 never touches the panel. |
+| **Radio** | CC2510, 2.4 GHz, 250 kBaud MSK, 2400 MHz + ch 125 × 199.95 kHz, sync D3 91, whitening, CRC-16 (`texas/shared/cc_rf`). The stock protocol (AES) is not used. |
+| **Panel** | 400 × 300, black/white/red, driven through the LPC1114 over a one-way 5-wire link |
+| **Power** | 2× CR2450 |
+| **Firmware** | `ShelfKit-Firmware/texas/label` (build-all `texas`, alias `io`); pin finder `texas/g1probe` (`g1probe`) |
+| **Release file** | `shelfkit-texas-latest.hex`, `shelfkit-g1probe-latest.hex` |
+| **Flash with** | CC Debugger + TI SmartRF Flash Programmer: `SmartRFProgConsole S EPV F="Release\shelfkit-texas-latest.hex"`. The first flash erases the stock firmware and the debug lock for good. |
+| **Talks to** | Voyager (CC2500 port); `texas/hub` if a CC2510 adapter is ever bought |
+| **Status** | 2026-12-13: one unit erased and running g1probe, output not read yet. CC2510-side pins (`texas/label/include/board.h`) **unverified**. `texas/label` built, never run. The server still needs a 400×300 red-first preset. |
+| **Units** | one, not yet given an id |
+| **Skill / deep docs** | the notes below; `texas/label`, `texas/g1probe` and `hubs/rp2350` READMEs |
+
+## Research notes
 
 Status 2026-12-12: research done, pins on the CC2510 side **not yet measured**. Firmware to
 find them is in `ShelfKit-Firmware/texas/g1probe`; the radio hub is `texas/hub`.
 
-## The board (PCB RFRTx006H)
+### The board (PCB RFRTx006H)
 
 | Part | What | Source |
 |---|---|---|
@@ -19,7 +38,7 @@ The important difference from every other open CC2510 Imagotag project (GL120 / 
 GL420 / GL440, which drive an IL0373 directly): **the CC2510 never talks to the panel**.
 It sends the picture to the LPC1114 over a one-way 5-wire link.
 
-## The co-processor link
+### The co-processor link
 
 From atc1441's working driver ([G1_Driver.cpp][drv]), which drives the LPC1114 from an ESP32
 with the CC2510 removed:
@@ -34,7 +53,7 @@ with the CC2510 removed:
 SPI mode 0, MSB first, <= 3 MHz, ~10 us between bytes. A 1 bit is ink in both planes.
 Implemented in `ShelfKit-Firmware/texas/shared/g1epd`.
 
-## CC2510 pins
+### CC2510 pins
 
 | Signal | Best guess | Confidence |
 |---|---|---|
@@ -49,7 +68,7 @@ The visual trace (from the Gemini Neon research pass) is not good enough to buil
 with `texas/g1probe` (which tries exactly these first) or with a meter from atc1441's labelled
 pads (EPD_CLK, EPD_MOSI, EPD_Busy, EPD_Enable, EPD_CS) to the CC2510's pins.
 
-## Radio
+### Radio
 
 The stock protocol (2.4 GHz, 11 channels 2404-2479 MHz, AES) is undocumented and not needed:
 ShelfKit runs its own link. CC2510 tags and the CC2510 hub share the PHY in
@@ -61,7 +80,7 @@ server sees the same `POLL` lines and sends the same `S`/`B` commands.
 rate register differs) and native USB instead of a UART; `texas/hub` is written for a CC2510
 with a 26 MHz crystal behind a USB-serial chip.
 
-## Flashing
+### Flashing
 
 CC Debugger + SmartRF Flash Programmer (installed: `SmartRFProgConsole.exe`):
 
@@ -74,7 +93,7 @@ SmartRFProgConsole S R F="dump.hex"                                  # read back
 not power the tag, so insert the batteries (or feed 3 V at the battery contacts), and check
 VCC sense, DD, DC, RESET and GND on the header.
 
-## Power mode 2 and flash (CC2510, from TI's documents)
+### Power mode 2 and flash (CC2510, from TI's documents)
 
 Collected by a Gemini Neon research pass, used in `texas/label/src/pm.c` and `idrec.c`:
 
@@ -100,7 +119,7 @@ Sources: [SWRS055G](https://www.ti.com/lit/ds/swrs055g/swrs055g.pdf),
 [SWRA124](https://www.ti.com/lit/ug/swra124/swra124.pdf), TI SWRC117 examples
 (`powermode2.c`, `flash_dma.c`), [dmitrygr einkTags](https://github.com/skiphansen/dmitrygr-einkTags).
 
-## Server side, still to do
+### Server side, still to do
 
 The push pipeline (png2epd, eco, preview, hubhost) is fixed to the 152x296 Vusion frame. The
 G1 needs a 400x300 preset, planes sent red first, and a tag that streams chunks straight into
