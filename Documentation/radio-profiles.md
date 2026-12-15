@@ -1,6 +1,6 @@
 # Radio Profiles & Channel Migration (1.1.0-63+)
 
-Axsem hubs and tags from build **1.1.0-63** support seven switchable radio profiles (`shelfradio.h`, `axsem/shared/axradio/config.c`). A hub and a tag must use the same profile to hear each other.
+Axsem hubs and tags from build **1.1.0-63** support seven switchable radio profiles (`shelfradio.h`, `platform/ax8052/shared/axradio/config.c`). A hub and a tag must use the same profile to hear each other.
 
 ## Profiles
 
@@ -18,8 +18,8 @@ The server tracks hub transmit air time against the active profile's hourly budg
 
 ## Migrating a Fleet with One Hub
 
-1. **Flash the hub** to `1.1.0-63` or later (`Release/shelfkit-axsem-hub-latest.hex`). Keep **Settings → Hub → Hub radio profile** on **0** so existing tags keep checking in.
-2. **Update the tags** to `1.1.0-63` or later (`Release/shelfkit-axsem-latest.hex`), either one by one or in batches.
+1. **Flash the hub** to `1.1.0-63` or later (`Release/shelfkit-galileo-latest.hex`). Keep **Settings → Hub → Hub radio profile** on **0** so existing tags keep checking in.
+2. **Update the tags** to `1.1.0-63` or later (`Release/shelfkit-europa-latest.hex`), either one by one or in batches.
    - Wait until each tag reports `1.1.0-63` (automatically on its post-OTA boot poll).
 3. **Queue the new profile for the tags** *before* moving the hub:
    - Either per tag in **Tag inspector → Radio profile**, or for every 1.1.0-63 tag at once via **Settings → Hub → Queue this profile for every tag** (`POST /api/radio/move`).

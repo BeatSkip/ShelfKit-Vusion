@@ -8,9 +8,9 @@ The core firmware and server fixes from the action plan below are implemented in
 
 | Item | Where | State |
 |---|---|---|
-| P0: Park radio after boot LED before Poll #1 | `axsem/label/src/main.c` | **done (build 63)** |
+| P0: Park radio after boot LED before Poll #1 | `jupiter/europa/src/main.c` | **done (build 63)** |
 | P1: Live settling filter (30 min post-reset, 10 min post-push) & 7-sample rolling median | `ShelfKit-Server/shelfkit/app.py`, `static/app.js` | **done** (inspector shows settled level + `settling` / `last reading` when recovering) |
-| P2: Drop `ADCCH0`, median of `CH1..CH3`, rounded fixed-point scaling (fixes ~4 mV bias & every-5th-code gap) | `axsem/shared/shelfhw/shelfhw.c` | **done (build 63)** (kept busy-wait to avoid `PCON` risk; Standby-during-ADC left out) |
+| P2: Drop `ADCCH0`, median of `CH1..CH3`, rounded fixed-point scaling (fixes ~4 mV bias & every-5th-code gap) | `platform/ax8052/shared/shelfhw/shelfhw.c` | **done (build 63)** (kept busy-wait to avoid `PCON` risk; Standby-during-ADC left out) |
 | P3: Loaded `FULLRX` sag (`sag`), die temp (`temp`), refresh sag (`esag`), `SM_PF_TAP` flag, hourly `SM_POLL_EXT4_LEN` poll | `shelfmsg.h`, `label/src/{main.c,img_rx.c}`, `hub/src/main.c`, `store.py`, `app.py`, `static/app.js` | **done (build 63)** (stored in `voltage` table and shown in Tag inspector → **Under load**) |
 | P4: Rested CR2450 curve, temperature-normalized `R_int`, `diag.js` / `diagfleet.js` sag & temp plots | `app.py`, `diagstats.py`, `static/diag*.js` | **deferred** until real `sag`/`temp`/`esag` data is collected from hardware |
 
@@ -20,7 +20,7 @@ The core firmware and server fixes from the action plan below are implemented in
 
 The historical database (`shelfkit.db`) and firmware code point to **one dominant firmware bug**, **two secondary measurement weaknesses**, and **three physical CR2450 effects** that together explain all four scenarios the user observed:
 
-1. **Primary bug (proven across 64 real resets in `shelfkit.db`)**: On the **first poll after every reset** (power-up, battery swap, OTA update, rail/radio mode change), `main()` leaves the AX5043 transceiver **ON in `FULLRX` (~9.5 mA)** for the entire 1-second boot delay after a 250 ms blue LED pulse (`axsem/label/src/main.c:624-652`). `poll_cb()` therefore measures `VDD` under **~13.6 mA active load** instead of rested — producing a **median −199 mV dip** (up to **−352 mV** on `5F6C` on 2026-12-13).
+1. **Primary bug (proven across 64 real resets in `shelfkit.db`)**: On the **first poll after every reset** (power-up, battery swap, OTA update, rail/radio mode change), `main()` leaves the AX5043 transceiver **ON in `FULLRX` (~9.5 mA)** for the entire 1-second boot delay after a 250 ms blue LED pulse (`jupiter/europa/src/main.c:624-652`). `poll_cb()` therefore measures `VDD` under **~13.6 mA active load** instead of rested — producing a **median −199 mV dip** (up to **−352 mV** on `5F6C` on 2026-12-13).
 2. **Self-loading & unsettled first ADC channel**: `shelfhw_measure_vdd()` (`shelfhw.c:624-648`) busy-waits with the 20 MHz CPU running (~3 mA) + ADC (~1.1 mA) = **~4.1 mA** instead of sleeping in Standby (~85 µA + 1.1 mA ≈ 1.2 mA), and averages `ADCCH0VAL` (first wakeup sample) instead of discarding it like `libmf`'s own `adc_measure_temperature()`. On aging/higher-ESR cells (`C7EC`, `F6B3`, `B69F`, `B8D1`, `E1D6`), this creates **16–33 asymmetric downward single-poll dips of −12 to −23 mV per day** (vs 0 dips on fresh cells `0BAB`/`5F6C`).
 3. **Unfiltered transients & flat-curve mismatch on the server**: The server feeds every raw poll directly into `tag_vdd` and `battery_percent()` (`app.py:851,2297-2305`), including unsettled post-reset/post-OTA/post-refresh readings and fresh-cell surface-voltage burn-off (>3.05 V), and maps rested coin-cell voltage through a curve better suited to a continuously loaded cell.
 4. **Built-in temperature sensor already exists**: The AX8052 has a **factory-calibrated die temperature sensor (±2 °C)** and `libmf` already provides `adc_measure_temperature()` (`0 B` IRAM, `PCON`-safe, ~500 µs / ~0.6 µAs). Pairing a **rested sample** (`vdd_rest`), a **deterministic loaded sample** (`vdd_load` in `FULLRX`), and **die temperature** gives both trustworthy state-of-charge and a direct, temperature-aware internal-resistance (`R_int`) health metric.
@@ -31,12 +31,12 @@ The historical database (`shelfkit.db`) and firmware code point to **one dominan
 
 ### 1.1 ADC Setup (`shelfhw_measure_vdd`)
 
-Implementation: `ShelfKit-Firmware/axsem/shared/shelfhw/shelfhw.c:624-648` (copied from the bootloader's `measurevdd()` at `axsem/bootloader/src/main.c:98-113`).
+Implementation: `ShelfKit-Firmware/platform/ax8052/shared/shelfhw/shelfhw.c:624-648` (copied from the bootloader's `measurevdd()` at `platform/ax8052/bootloader/src/main.c:98-113`).
 
 | Parameter | Current code | Hardware meaning (`AND9349/D`, `AX8052F143` datasheet) |
 |---|---|---|
 | **Channels** | `ADCCH0..3CONFIG = 0xD9` (`shelfhw.c:633-636`) | Binary `11011001` = internal `VDDIO` channel on all 4 channels (`AND9349.txt:3780`). Full-scale 10 V, offset 4.5 V: `VDDIO = ADCCHxVAL × 10 / 65536 − 4.5 V` (`AND9349.txt:3805-3816`). |
-| **Reference** | Internal 1 V bandgap (`VADCREF = 1.0 V` typ, `0.95–1.05 V` min/max, `AX8052F143-datasheet.txt:1237-1238`) | Trimmed by `flash_apply_calibration()` writing `REF` (`0x7F16`), `POWCTRL0/1`, `ADCTUNE1 = 0x06`, and `ADCCALG00/01/10GAIN0/1` (`axsem/sdk/libmf/source/flashcal.c`). |
+| **Reference** | Internal 1 V bandgap (`VADCREF = 1.0 V` typ, `0.95–1.05 V` min/max, `AX8052F143-datasheet.txt:1237-1238`) | Trimmed by `flash_apply_calibration()` writing `REF` (`0x7F16`), `POWCTRL0/1`, `ADCTUNE1 = 0x06`, and `ADCCALG00/01/10GAIN0/1` (`platform/ax8052/sdk/libmf/source/flashcal.c`). |
 | **Resolution** | 10-bit SAR ADC, hardware-scaled into unsigned 16-bit `ADCCHxVAL` | Raw single-channel LSB = `10 V / 1024 = 9.77 mV`; transmitted resolution = `1/256 V = 3.906 mV`. Gain error 0.8% typ, offset 3 LSB typ, DNL/INL ±1 LSB (`AX8052F143-datasheet.txt:1235-1248`). |
 | **Clock & rate** | `ADCCLKSRC = 0x30` (`shelfhw.c:637`), then `0x07` (`shelfhw.c:641`) | Bits `6:3 = 0110` (÷64), bits `2:0 = 000` (`FRCOSC` = 20 MHz) → ADC clock = `312.5 kHz`. Sampling rate = `f_clk / 16 = 19.531 kS/s` (`51.2 µs` per conversion, within 10–500 kHz spec, `AND9349.txt:3713-3750`). |
 | **Acquisition / wakeup** | `ADCTUNE0`, `ADCTUNE2` not written by `shelfhw_measure_vdd()` | After reset or Sleep, `ADCTUNE0 = 0x01` (matches required `0x01`, `AND9349.txt:3832`) and `ADCTUNE2 = 0xE8` (`WAKEP = 111` → 12 wakeup cycles, `WAKEC = 010` → 2 cycles, `PMODE = 00` → **No Powersave**, `AND9349.txt:3849-3903`). One 4-channel sweep takes `4 × 51.2 µs ≈ 205 µs` (up to `~820 µs` with 12 wakeup cycles). |
@@ -50,7 +50,7 @@ Implementation: `ShelfKit-Firmware/axsem/shared/shelfhw/shelfhw.c:624-648` (copi
 
 Trace of a steady-state idle poll (`SHELF_POLL_IDLE_S = 300 s`, `shelf_config.h:126`):
 
-1. **Between polls**: Radio is in AX5043 deep sleep (`radio_asleep = 1`, `shelfhw.c:692`). MCU is in Sleep (`wtimer_idle(WTFLAG_CANSLEEPCONT | ...)`, `shelfhw.c:799`) clocked only by 32.768 kHz LPXOSC (`SHELF_WAKE_LPXOSC=1` in `axsem/label/sdcc-project.json:25`, `wtimer0` at 512 Hz).
+1. **Between polls**: Radio is in AX5043 deep sleep (`radio_asleep = 1`, `shelfhw.c:692`). MCU is in Sleep (`wtimer_idle(WTFLAG_CANSLEEPCONT | ...)`, `shelfhw.c:799`) clocked only by 32.768 kHz LPXOSC (`SHELF_WAKE_LPXOSC=1` in `jupiter/europa/sdcc-project.json:25`, `wtimer0` at 512 Hz).
 2. **Intermediate timer-cap wakes**: Because `SHELF_POLL_ARM_MAX_S = 100` (`shelf_config.h:110`), a 300 s wait wakes briefly at `t = 100 s` and `t = 200 s` to decrement `poll_due_s` (`main.c:465-469`) and re-enter Sleep. Each wake runs `shelfhw_resume_clocks()` (`shelfhw.c:455-476`): `flash_apply_calibration()`, `CLKCON = 0x00` (20 MHz FRCOSC), and `frc_calibrate(8)` (~8 ms in Standby since 1.1.0-56; `frc_calibrate(128)` ≈ 125 ms in builds ≤1.1.0-55).
 3. **At `t = 300 s`**: MCU wakes from Sleep, runs `shelfhw_resume_clocks()`, then `wtimer_runcallbacks()` enters `poll_cb()` (`main.c:456`).
 4. **Measurement (`main.c:484`)**: `shelfhw_measure_vdd()` runs **before** `shelfhw_radio_wake()` (`main.c:493`).
@@ -60,11 +60,11 @@ Trace of a steady-state idle poll (`SHELF_POLL_IDLE_S = 300 s`, `shelf_config.h:
 
 ### 1.3 Non-Rested Code Paths (Where the Assumption Breaks)
 
-The comment at `axsem/label/src/main.c:479-482` assumes *"Here the cell has rested since the last poll and only the CPU is running."* That assumption is **violated on four paths**:
+The comment at `jupiter/europa/src/main.c:479-482` assumes *"Here the cell has rested since the last poll and only the CPU is running."* That assumption is **violated on four paths**:
 
 1. **First poll after ANY reset (power-up, battery insertion, OTA, `SM_OP_SET_RAIL`, `SM_OP_SET_RADIO`)** — **worst offender**:
-   - **Bootloader** (`axsem/bootloader/src/main.c:709-787`): sets `CLKCON = 0x00`, forces XOSC (`OSCFORCERUN |= 0x04`, line 718), runs 128 FRC cal cycles (~125 ms), calls `ota_power_up()` (turns PA5 ON, line 512) and reads SPI flash; if an OTA image is staged, runs CRC check + 500 ms blue LED + internal flash erase/program (~38–43 KB) + 500 ms green LED (`lines 771-779`), then calls `run_application()` (`lines 44-63`).
-   - **App `main()`** (`axsem/label/src/main.c:563-652`):
+   - **Bootloader** (`platform/ax8052/bootloader/src/main.c:709-787`): sets `CLKCON = 0x00`, forces XOSC (`OSCFORCERUN |= 0x04`, line 718), runs 128 FRC cal cycles (~125 ms), calls `ota_power_up()` (turns PA5 ON, line 512) and reads SPI flash; if an OTA image is staged, runs CRC check + 500 ms blue LED + internal flash erase/program (~38–43 KB) + 500 ms green LED (`lines 771-779`), then calls `run_application()` (`lines 44-63`).
+   - **App `main()`** (`jupiter/europa/src/main.c:563-652`):
      - `shelfhw_init()` (`line 567`): `flash_apply_calibration()`, `turn_off_xosc()`, 128 FRC cal cycles (~125 ms).
      - `shelf_id_boot()` + `shelf_cfg_boot()` (`lines 577-578`): cycles PA5, reads SPI flash (on a brand-new/used tag, `wipe_owned_sectors()` erases 13 sectors, `shelf_id.c:43-52`).
      - `nfc_cfg_fd()` + `epd_boot_sleep()` (`lines 595-600`).
@@ -120,7 +120,7 @@ Each scenario below separates **verified code & `shelfkit.db` facts** from **cel
 
 - **Code & DB facts**:
   - **Boot Poll #1 bug**: Any restart (watchdog/software reset, `SM_OP_SET_RAIL`, `SM_OP_SET_RADIO`, battery contact bounce) executes the same `sl_init()` + 250 ms LED + 1 s `FULLRX` path (`main.c:624-652`), causing a **~150–250 mV dip** on Poll #1.
-  - **ADC calibration IS preserved (verified in code)**: `flash_apply_calibration()` is called at boot (`shelfhw.c:524`) **and** after every Sleep wake (`shelfhw.c:457`). Inspecting `axsem/sdk/libmf/source/flashcal.c` confirms it verifies the CRC-8 of the factory calibration sector (`0xFC00`) and restores `POWCTRL0`, `POWCTRL1`, `REF`, `ADCTUNE1 = 0x06`, `ADCCALG00/01/10GAIN0/1`, `ADCCALTEMPGAIN0/1`, and `ADCCALTEMPOFFS0/1` (falling back to hardcoded nominal constants if the cal sector is absent/corrupt). So calibration loss on reset/Sleep is **not** the cause of post-reset jumps.
+  - **ADC calibration IS preserved (verified in code)**: `flash_apply_calibration()` is called at boot (`shelfhw.c:524`) **and** after every Sleep wake (`shelfhw.c:457`). Inspecting `platform/ax8052/sdk/libmf/source/flashcal.c` confirms it verifies the CRC-8 of the factory calibration sector (`0xFC00`) and restores `POWCTRL0`, `POWCTRL1`, `REF`, `ADCTUNE1 = 0x06`, `ADCCALG00/01/10GAIN0/1`, `ADCCALTEMPGAIN0/1`, and `ADCCALTEMPOFFS0/1` (falling back to hardcoded nominal constants if the cal sector is absent/corrupt). So calibration loss on reset/Sleep is **not** the cause of post-reset jumps.
   - **Asymmetric single-poll dips on aging cells (DB finding)**: During the completely quiet 24 h stretch (`2026-11-15 18:00 .. 11-16 18:00`, no OTA), fresh cells (`0BAB`, `5F6C`) had **0 dips ≥10 mV**, whereas draining/higher-ESR cells showed strongly asymmetric downward single-poll glitches:
     - `C7EC` (−39.7 mV/d): **33 dips ≤ −10 mV** (median −15.6 mV) vs 14 upward
     - `F6B3` (−30.9 mV/d): **26 dips** (median −15.6 mV) vs 2 upward
@@ -147,7 +147,7 @@ Each scenario below separates **verified code & `shelfkit.db` facts** from **cel
 - **AX8052 MCU**: **Yes — built-in, factory-calibrated, ready to use in `libmf`.**
   - `ADCCHxCONFIG = 0xD8` (`AND9349.txt:3778`).
   - Specs (`AX8052F143-datasheet.txt:1275-1282`): range **−40 to +85 °C**, resolution **0.1607 °C/LSB**, factory-calibrated accuracy **±2 °C** (trims `ADCCALTEMPGAIN`/`ADCCALTEMPOFFS` are already loaded by `flash_apply_calibration()` at boot and on every Sleep wake!).
-  - **`libmf` implementation (`axsem/sdk/libmf/source/adctemp.c:153-292`)**: `int16_t adc_measure_temperature(void)` returns `°C × 256` (Q8.8). Checked line-by-line in assembly:
+  - **`libmf` implementation (`platform/ax8052/sdk/libmf/source/adctemp.c:153-292`)**: `int16_t adc_measure_temperature(void)` returns `°C × 256` (Q8.8). Checked line-by-line in assembly:
     - Uses **0 bytes of IRAM and 0 bytes of XRAM** (registers `r0–r7`, `a`, `b`, `dptr` only).
     - Sets `ADCTUNE0=0x01`, `ADCTUNE1=0x06`, `ADCTUNE2=0x00`, `ADCCLKSRC=0x30`, samples all 4 channels `0xD8`, **discards `CH0`**, returns **median of `CH1..3`**, and restores all registers.
     - Enters Standby during conversion (satisfying the V1/V1C erratum `AX8052-errata.txt:143-180`) using `mov a,_PCON; anl a,#0x0c; orl a,#0x01; mov _PCON,a` — **safely masks `PCON.SWRESET`**, so it will **not** boot-loop after OTA!
@@ -160,7 +160,7 @@ Each scenario below separates **verified code & `shelfkit.db` facts** from **cel
 
 ### 3.1 Fix the Boot / Reset Poll #1 Load Bug
 
-In `ShelfKit-Firmware/axsem/label/src/main.c:645-652`, right after `shelfhw_led_pulse(SHELFHW_LED_BLUE, SHELFHW_LED_BOOT_PULSE_MS)`:
+In `ShelfKit-Firmware/jupiter/europa/src/main.c:645-652`, right after `shelfhw_led_pulse(SHELFHW_LED_BLUE, SHELFHW_LED_BOOT_PULSE_MS)`:
 - Under `#if SHELF_RADIO_SLEEP`, immediately park the radio:
   ```c
   shelfhw_radio_sleep();
@@ -170,7 +170,7 @@ In `ShelfKit-Firmware/axsem/label/src/main.c:645-652`, right after `shelfhw_led_
 
 ### 3.2 Upgrade `shelfhw_measure_vdd()` (Low-Load, Settled, Rounded)
 
-In `ShelfKit-Firmware/axsem/shared/shelfhw/shelfhw.c:624-648`:
+In `ShelfKit-Firmware/platform/ax8052/shared/shelfhw/shelfhw.c:624-648`:
 
 1. **Enter Standby during conversion** (mirroring `adctemp.c:188-203` — either via `enter_standby()` with `EIE_6 = 1`, `EA = 0`, never raw `PCON |=`): cuts measurement self-load from **~4.1 mA → ~1.2 mA**, eliminating ~70% of self-sag and asymmetric dips on aging cells.
 2. **Explicitly configure `ADCTUNE0 = 0x01`, `ADCTUNE1 = 0x06`, `ADCTUNE2 = 0x00`** before conversion, and set `ADCCH0..3CONFIG = 0xFF`, `ADCCLKSRC = 0x07`, `ADCTUNE2 = 0x02` (`PMODE = 10`, power off between bursts) afterwards.
@@ -197,7 +197,7 @@ In `ShelfKit-Firmware/axsem/shared/shelfhw/shelfhw.c:624-648`:
 
 ### 3.4 IRAM, XRAM, and Hardware Constraints Check
 
-- **IRAM**: Currently **0 bytes spare** (`axsem/label/build/firmware.mem:21-22`: stack at `0x66`, 154 B headroom). Every new state variable goes in `static ... __xdata`:
+- **IRAM**: Currently **0 bytes spare** (`jupiter/europa/build/firmware.mem:21-22`: stack at `0x66`, 154 B headroom). Every new state variable goes in `static ... __xdata`:
   - `vdd_rest` (2 B), `vdd_load` (2 B), `epd_sag` (1 B), `temp_c` (1 B), `diag_polls` counter (1 B) = **7 bytes of `__xdata`** (1,047 / 8,192 B used in label `.mem`, or ~4,961 B with `SL_WINDOW` — plenty of room).
   - `adc_measure_temperature()` uses **0 B IRAM, 0 B XRAM**.
 - **PCON**: Never write `PCON` directly in app code; use `enter_standby()` and `adc_measure_temperature()` (both mask `PCON` to `0x0C` before setting bit 0, verified in `adctemp.c:192-195`).
@@ -226,7 +226,7 @@ In `ShelfKit-Firmware/axsem/shared/shelfhw/shelfhw.c:624-648`:
    - Normal idle polls stay **6 bytes** (`SM_POLL_LEN`), carrying the improved rested `vdd_rest`.
    - Send `SM_POLL_EXT4_LEN` (23 bytes) on: (a) boot/reset, (b) NFC tap (with `SM_PF_TAP`), (c) first quiet poll after an image refresh (delivers `epd_sag`), and (d) **every 12th idle poll (~1/hour at 300 s)**.
    - **Air-time cost**: 17 extra bytes once per hour at 50 kbit/s effective (100 kchip/s rate-½ FEC) = `2.7 ms × 55 mA = 149 µAs/hr` = **`0.041 µA` average** (~0.2% of a 20 µA 3-year budget).
-4. **Hub `POLL` line (`axsem/hub/src/main.c:125-132`)**:
+4. **Hub `POLL` line (`probes/galileo/src/main.c:125-132`)**:
    - Append only when `rx->len >= SM_POLL_EXT4_LEN`:
      ```
      ... radio=0 pf=00 sag=24 temp=21 esag=ff
@@ -314,8 +314,8 @@ A rested CR2450 at ~20–50 µA average draw spends ~70% of its life between `2.
 
 | Priority | Change | Files | Cost (IRAM / Power) | Expected effect |
 |---|---|---|---|---|
-| **P0** | **Park radio immediately after boot LED** (`shelfhw_radio_sleep(); radio_asleep = 1;`) before `arm_poll(1)` | `axsem/label/src/main.c` | 0 B IRAM / **saves ~9.5 mAs/boot** | Eliminates the ~150–250 mV Poll #1 `FULLRX` dip after every battery swap, OTA, and restart. |
+| **P0** | **Park radio immediately after boot LED** (`shelfhw_radio_sleep(); radio_asleep = 1;`) before `arm_poll(1)` | `jupiter/europa/src/main.c` | 0 B IRAM / **saves ~9.5 mAs/boot** | Eliminates the ~150–250 mV Poll #1 `FULLRX` dip after every battery swap, OTA, and restart. |
 | **P1** | **Server filtering & settling window** (store `uptime_s`, exclude 30 min post-reset & 10 min post-push from SoC/drain, rolling median of 7–12 rested polls, exclude fresh-cell >3.02 V burn-off from drain slope) | `ShelfKit-Server/shelfkit/{app.py,store.py,diagstats.py}` | No firmware change | Works **immediately on existing fleet**; eliminates post-OTA/post-push/post-swap SoC swings and fake drain alerts. |
-| **P2** | **Upgrade `shelfhw_measure_vdd()`** (Standby during conversion, discard `CH0`, average `CH1..3`, fix `>> 5` truncation, explicit `ADCTUNE0/1/2` + `0xFF` cleanup) | `axsem/shared/shelfhw/shelfhw.c` | **Frees IRAM** (drop `__reentrant`) / ~0.3 µAs (saves ~0.7 µAs vs busy-wait) | Cuts measurement self-load from ~4.1 mA → ~1.2 mA; eliminates the −12..−23 mV asymmetric dips on aging cells and the every-5th-code gap. |
-| **P3** | **Add `vdd_load` (post-`shelfhw_radio_wake` `FULLRX` sag) + `adc_measure_temperature()` + optional `epd_sag` in `SM_POLL_EXT4_LEN` (23 B), sent hourly + on boot/tap/post-refresh** (with `SM_PF_TAP` flag) | `common/shelflink/inc/shelfmsg.h`, `axsem/label/src/{main.c,img_rx.c}`, `axsem/hub/src/main.c` | 0 B IRAM, 7 B `__xdata` / **+0.05 µA avg** | Delivers same-poll `sag` (`R_int` proxy) and ±2 °C die temperature with full backward compatibility. |
+| **P2** | **Upgrade `shelfhw_measure_vdd()`** (Standby during conversion, discard `CH0`, average `CH1..3`, fix `>> 5` truncation, explicit `ADCTUNE0/1/2` + `0xFF` cleanup) | `platform/ax8052/shared/shelfhw/shelfhw.c` | **Frees IRAM** (drop `__reentrant`) / ~0.3 µAs (saves ~0.7 µAs vs busy-wait) | Cuts measurement self-load from ~4.1 mA → ~1.2 mA; eliminates the −12..−23 mV asymmetric dips on aging cells and the every-5th-code gap. |
+| **P3** | **Add `vdd_load` (post-`shelfhw_radio_wake` `FULLRX` sag) + `adc_measure_temperature()` + optional `epd_sag` in `SM_POLL_EXT4_LEN` (23 B), sent hourly + on boot/tap/post-refresh** (with `SM_PF_TAP` flag) | `common/shelflink/inc/shelfmsg.h`, `jupiter/europa/src/{main.c,img_rx.c}`, `probes/galileo/src/main.c` | 0 B IRAM, 7 B `__xdata` / **+0.05 µA avg** | Delivers same-poll `sag` (`R_int` proxy) and ±2 °C die temperature with full backward compatibility. |
 | **P4** | **Update CR2450 rested curve + load/temperature-aware health & sag plots** | `ShelfKit-Server/shelfkit/{app.py,store.py,diagstats.py}`, `static/{diag.js,diagfleet.js}` | Server-only | Realistic battery % on the flat CR2450 plateau, early `R_int` end-of-life warning, and clear separation of cold vs dying cells. |

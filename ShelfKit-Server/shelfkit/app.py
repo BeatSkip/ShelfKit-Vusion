@@ -67,7 +67,7 @@ RE_HUB_RADIO = re.compile(r"\bradio=(\d+)")
 RE_HUB_FASTBAUD = re.compile(r"\bfastbaud=(\d+)")
 RE_BAUD_OK = re.compile(r"^(OK baud (\d+)|ERR baud|ERR busy)")
 HUB_FAST_BAUD = 460800
-# What the tag logs when it has handled one (see axsem/label/src/fw_rx.c): "id set 0102"
+# What the tag logs when it has handled one (see jupiter/europa/src/fw_rx.c): "id set 0102"
 # or "id set FAILED, ...". The link-layer ACK only proves the frame arrived.
 RE_ID_RESULT = re.compile(r"id set (\S+)")
 RE_WIPED = re.compile(r"factory reset")
@@ -113,7 +113,7 @@ RE_POLL_UP = re.compile(r"\bup=(\d+)s\b")
 RE_POLL_IMG = re.compile(r"\bimg=(\d+)/(\d+)\b")
 REFRESH_RESULT = {0: "panel did not react", 1: "done", 2: "timed out"}
 # A tap on the tag (any phone or NFC reader near it) makes the tag poll at once with the
-# fw= report (axsem/label/src/main.c, nfc_info). The only other poll with it is the first after a
+# fw= report (jupiter/europa/src/main.c, nfc_info). The only other poll with it is the first after a
 # reset, about a second after boot, so an fw= poll from a tag that has been up a while is a
 # tap. The hub hears it over the radio: apps get it (@app.on_tap) without the phone page.
 TAP_MIN_UPTIME_S = 30

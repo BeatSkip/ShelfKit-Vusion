@@ -14,10 +14,10 @@ Then split this page into `<moon>.md`.
 | **Radio** | IEEE 802.15.4; would use the Juno PHY (ch 25, PAN 0x535A) |
 | **Panel** | depends on the model |
 | **Power** | depends on the model |
-| **Firmware** | `ShelfKit-Firmware/solum/label` (build-all `solum`, alias `saturn`) |
-| **Release file** | `shelfkit-solum-latest.hex` |
+| **Firmware** | `ShelfKit-Firmware/saturn/zbs243` (build-all `saturn`) |
+| **Release file** | `shelfkit-saturn-latest.hex` |
 | **Flash with** | to be decided (the OpenEPaperLink ZBS243 flasher is the usual route) |
 | **Talks to** | Juno, once the firmware has a radio driver |
 | **Status** | Skeleton: builds; no clock, radio, panel, flash or sleep driver; placeholder pins and SoC registers |
 | **Units** | none |
-| **Skill / deep docs** | `solum/label` README |
+| **Skill / deep docs** | `saturn/zbs243` README |

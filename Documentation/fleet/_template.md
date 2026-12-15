@@ -13,7 +13,7 @@
 | **Radio** | chip, band, modulation, channel |
 | **Panel** | size, colours, resolution, controller |
 | **Power** | battery type and count |
-| **Firmware** | `ShelfKit-Firmware/<folder>` (build-all: `<target>`, alias `<moon>`) |
+| **Firmware** | `ShelfKit-Firmware/<folder>` (build-all: `<moon>`) |
 | **Release file** | `Release/<name>-latest.hex` (and what each one is for) |
 | **Flash with** | programmer, tool and command; first flash vs updates |
 | **Talks to** | hub name(s) |

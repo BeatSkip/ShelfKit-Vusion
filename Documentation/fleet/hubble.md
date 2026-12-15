@@ -10,10 +10,10 @@
 | **Radio** | none |
 | **Panel** | none |
 | **Power** | USB |
-| **Firmware** | `ShelfKit-Firmware/power-meter` (build-all `power-meter`, alias `hubble`) |
-| **Release file** | `shelfkit-power-meter-latest.hex` |
-| **Flash with** | the WCH ROM bootloader: hold P3.6 (UDP) high while plugging in, then `wchisp flash Release/shelfkit-power-meter-latest.hex` or WCHISPTool. After that, `BOOT` over its COM port enters the bootloader |
+| **Firmware** | `ShelfKit-Firmware/telescopes/hubble` (build-all `hubble`) |
+| **Release file** | `shelfkit-hubble-latest.hex` |
+| **Flash with** | the WCH ROM bootloader: hold P3.6 (UDP) high while plugging in, then `wchisp flash Release/shelfkit-hubble-latest.hex` or WCHISPTool. After that, `BOOT` over its COM port enters the bootloader |
 | **Talks to** | the PC over USB CDC; measures any board placed in its supply path |
 | **Status** | Built, not run |
 | **Units** | Hubble (one) |
-| **Skill / deep docs** | [`power-meter/README.md`](../../ShelfKit-Firmware/power-meter/README.md): wiring, shunt choice, commands |
+| **Skill / deep docs** | [`telescopes/hubble/README.md`](../../ShelfKit-Firmware/telescopes/hubble/README.md): wiring, shunt choice, commands |

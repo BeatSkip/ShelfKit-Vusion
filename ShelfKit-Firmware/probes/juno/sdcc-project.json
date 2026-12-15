@@ -1,0 +1,31 @@
+{
+  "name": "juno",
+  "board": "ti-cc2531f256",
+  "sources": [
+    "../mariner/src/main.c",
+    "../mariner/src/fwinfo.c",
+    "../../platform/cc25xx/shared/cc_hal/cc253x_hal.c",
+    "../../platform/cc25xx/shared/cc_hal/cc_log.c",
+    "../../platform/cc25xx/shared/usb_cdc/usb_cdc.c",
+    "../../platform/cc25xx/shared/cc_rf/cc2531_rf.c",
+    "../../platform/cc25xx/shared/shelflink/shelflink.c",
+    "../../common/shelflink/sl_proto.c"
+  ],
+  "includes": [
+    "include",
+    "../../platform/cc25xx/shared/cc_hal/inc",
+    "../../platform/cc25xx/shared/usb_cdc/inc",
+    "../../platform/cc25xx/shared/cc_rf/inc",
+    "../../platform/cc25xx/shared/shelflink/inc",
+    "../../platform/cc25xx/shared/compat",
+    "../../common/shelflink",
+    "../../common/shelflink/inc"
+  ],
+  "defines": ["CC253X", "HUB_BOOT_DIAG", "SHELF_BOARD_ID=SHELF_BOARD_JUNO"],
+  "libraries": [],
+  "build": {
+    "output_dir": "build",
+    "output_name": "firmware",
+    "hooks": {}
+  }
+}

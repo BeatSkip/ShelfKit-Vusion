@@ -164,7 +164,7 @@ address).
 | InkLayout | Layout language, renderer with overflow warnings, playground, model skill file, CLI (`python -m shelfkit.inklayout render`) |
 | Develop | In-browser editor, virtual tag and phone page, checkpoints, app variables and secrets, and an AI agent (Claude, OpenAI, DeepSeek, Mistral) that proposes changes you review |
 | Storage | One SQLite file: tags, aliases, shelf positions, last frames, battery history, power measurements, settings and the event log |
-| Tag power | Radio in deep sleep, MCU sleeping, panel rail off between polls. **The figures are datasheet models, not measurements.** See [power](ShelfKit-Firmware/axsem/label/README.md#power) and [the deep dive](Documentation/power-deepdive.md) |
+| Tag power | Radio in deep sleep, MCU sleeping, panel rail off between polls. **The figures are datasheet models, not measurements.** See [power](ShelfKit-Firmware/jupiter/europa/README.md#power) and [the deep dive](Documentation/power-deepdive.md) |
 | Honest gaps | The command queue is in memory, so a restart forgets pending pushes. There is no auth, so keep the admin page on localhost. Tag firmware doesn't yet put its own ID into the NFC link (below). Apps run in the server process. No partial refresh yet. Power still needs metering on a real tag |
 
 ## Getting started
@@ -172,19 +172,19 @@ address).
 ### 1. Firmware
 
 You need [SDCC](https://sdcc.sourceforge.net/) (verified with 3.6.0). Every target builds with
-one script (`--targets axsem/hub` and the like build just one):
+one script (`--targets probes/galileo` and the like build just one):
 
 ```
 python ShelfKit-Firmware/tooling/build-all.py
 ```
 
-This writes `Release/shelfkit-axsem-latest.hex` (tag), `shelfkit-axsem-hub-latest.hex`, `bootloader-latest.hex` and
-`shelfkit-axsem-full-latest.hex`. The last one is tag plus bootloader, for a tag's first flash. Flash with
+This writes `Release/shelfkit-europa-latest.hex` (tag), `shelfkit-galileo-latest.hex`, `shelfkit-ax8052-bootloader-latest.hex` and
+`shelfkit-europa-full-latest.hex`. The last one is tag plus bootloader, for a tag's first flash. Flash with
 [axsem-flasher.py](ShelfKit-Firmware/tooling/axsem-flasher.py) or from the server's Flash screen.
 The tag application nearly fills its 43,006 B OTA window, so new firmware features have to earn
 their bytes. Details are in [tooling/README.md](ShelfKit-Firmware/tooling/README.md).
 
-Three more label families have buildable skeletons, not working firmware yet: [texas/label](ShelfKit-Firmware/texas/label/README.md) (TI CC2510, SDCC), [silabs/label](ShelfKit-Firmware/silabs/label/README.md) (EFR32FG22, Arm GCC) and [solum/label](ShelfKit-Firmware/solum/label/README.md) (Solum ZBS243, SDCC). Build them with `--targets texas,silabs,solum` (or `every`); all three are 2.4 GHz and need a hub of their own.
+Three more label families have buildable skeletons, not working firmware yet: [jupiter/io](ShelfKit-Firmware/jupiter/io/README.md) (TI CC2510, SDCC), [jupiter/ganymede](ShelfKit-Firmware/jupiter/ganymede/README.md) (EFR32FG22, Arm GCC) and [saturn/zbs243](ShelfKit-Firmware/saturn/zbs243/README.md) (Solum ZBS243, SDCC). Build them with `--targets texas,silabs,solum` (or `every`); all three are 2.4 GHz and need a hub of their own.
 
 ### 2. The server
 
@@ -240,15 +240,15 @@ python ShelfKit-Firmware/tooling/build-all.py --version 1.0.0   # names the file
 git tag -a v1.0.0 -m "ShelfKit 1.0.0" && git push origin main --tags
 ```
 
-Attach `shelfkit-axsem-1.0.0.hex`, `shelfkit-axsem-hub-1.0.0.hex`, `bootloader-1.0.0.hex` and
-`shelfkit-axsem-full-1.0.0.hex` to a GitHub release for that tag. The full bundle is the one to flash on a
+Attach `shelfkit-europa-1.0.0.hex`, `shelfkit-galileo-1.0.0.hex`, `bootloader-1.0.0.hex` and
+`shelfkit-europa-full-1.0.0.hex` to a GitHub release for that tag. The full bundle is the one to flash on a
 tag, because the app-only hex skips the bootloader. The `.map` files stay out.
 
 ## Repository layout
 
 | Path | What it is |
 |---|---|
-| `ShelfKit-Firmware/` | Firmware projects: `axsem/label/` (tag), `axsem/hub/` (hub), `axsem/bootloader/`, `texas/label/`, `silabs/label/` and `solum/label/` (skeletons), `axsem/` also holds the Axsem SDK and drivers, `common/` the protocol code every platform shares, `tooling/` (build, flash, OTA, ID scripts) |
+| `ShelfKit-Firmware/` | Firmware, one folder per board by fleet name: `jupiter/` (SES-imagotag tags: `europa/`, `io/`, `ganymede/`), `saturn/` (SoluM), `probes/` (hubs: `galileo/`, `juno/`, `voyager/`, `mariner/`), `telescopes/hubble/` (power meter), `platform/` (code per chip: the AX8052 bootloader, SDK and drivers, the CC25xx drivers), `common/` (the protocol every board shares), `tooling/` (build, flash, OTA, ID scripts). See [Documentation/fleet](Documentation/fleet/README.md) |
 | `ShelfKit-Server/` | The web app, image pipeline, `shelfkit/inkservices/` (app host), `shelfkit/inklayout/` (layout language) and `inkapps/` (the apps). See its [README](ShelfKit-Server/README.md) |
 | `Documentation/` | Protocol, power, NFC, OTA and panel notes, datasheets, plans, screenshots |
 | `Resources/`, `Data/` | Sample images; captured flash dumps |
@@ -286,7 +286,7 @@ web pages are the app.
 ## Notes
 
 - **License:** the code in each `src/` has no license declared yet. The Axsem SDK under
-  `ShelfKit-Firmware/axsem/sdk/` and `axsem/lib/` keeps its original terms: compiler headers are GPL with a linking
+  `ShelfKit-Firmware/platform/ax8052/sdk/` and `platform/ax8052/lib/` keeps its original terms: compiler headers are GPL with a linking
   exception, and the rest is vendor-licensed.
 - The screenshots are the running app with simulated serial data and a stand-in AI service, since
   a screenshot can't include a physical tag. The tag screens in them are the real output of the

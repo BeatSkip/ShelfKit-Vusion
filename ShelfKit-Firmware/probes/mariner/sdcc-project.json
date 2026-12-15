@@ -1,0 +1,28 @@
+{
+  "name": "mariner",
+  "board": "ti-cc2510f32",
+  "sources": [
+    "src",
+    "../../platform/cc25xx/shared/cc_hal/cc_hal.c",
+    "../../platform/cc25xx/shared/cc_hal/cc_log.c",
+    "../../platform/cc25xx/shared/cc_rf/cc_rf.c",
+    "../../platform/cc25xx/shared/shelflink/shelflink.c",
+    "../../common/shelflink/sl_proto.c"
+  ],
+  "includes": [
+    "include",
+    "../../platform/cc25xx/shared/cc_hal/inc",
+    "../../platform/cc25xx/shared/cc_rf/inc",
+    "../../platform/cc25xx/shared/shelflink/inc",
+    "../../platform/cc25xx/shared/compat",
+    "../../common/shelflink",
+    "../../common/shelflink/inc"
+  ],
+  "defines": ["SHELF_BOARD_ID=SHELF_BOARD_MARINER"],
+  "libraries": [],
+  "build": {
+    "output_dir": "build",
+    "output_name": "firmware",
+    "hooks": {}
+  }
+}

@@ -1,10 +1,10 @@
 # Parallel Image & Firmware Push Investigation
 
-Read-only investigation of `ShelfKit-Server` (`app.py`, `hubhost.py`, `hub_display.py`, `firmware.py`), `ShelfKit-Firmware` (`axsem/hub`, `axsem/label`, `axsem/shared`, `common/shelflink`), and `Documentation/`. All timings, charge figures, and duty-cycle capacities derived from register values, baud rates, and datasheet currents are explicitly marked **(estimate)**; measured hardware values cited from repo comments/docs are labeled as such.
+Read-only investigation of `ShelfKit-Server` (`app.py`, `hubhost.py`, `hub_display.py`, `firmware.py`), `ShelfKit-Firmware` (`probes/galileo`, `jupiter/europa`, `platform/ax8052/shared`, `common/shelflink`), and `Documentation/`. All timings, charge figures, and duty-cycle capacities derived from register values, baud rates, and datasheet currents are explicitly marked **(estimate)**; measured hardware values cited from repo comments/docs are labeled as such.
 
 ## Status (2026-12-13)
 
-Phases 1, 2, 3 (switchable radio profiles with automatic fallback on one hub) and 4 (128-byte chunks, windowed ACKs, multicast OTA, uncoded fast profiles) are implemented. The server suite passes **172/172** tests in `ShelfKit-Server/tests/smoke.py`, and the firmware is build **1.1.0-63** (`Release/shelfkit-axsem-latest.hex`, `Release/shelfkit-axsem-hub-latest.hex`). None of the new radio/multicast paths have been tested on hardware yet. See [radio-profiles.md](radio-profiles.md) for the channel table and migration procedure.
+Phases 1, 2, 3 (switchable radio profiles with automatic fallback on one hub) and 4 (128-byte chunks, windowed ACKs, multicast OTA, uncoded fast profiles) are implemented. The server suite passes **172/172** tests in `ShelfKit-Server/tests/smoke.py`, and the firmware is build **1.1.0-63** (`Release/shelfkit-europa-latest.hex`, `Release/shelfkit-galileo-latest.hex`). None of the new radio/multicast paths have been tested on hardware yet. See [radio-profiles.md](radio-profiles.md) for the channel table and migration procedure.
 
 | Item | Where | State |
 |---|---|---|
@@ -34,7 +34,7 @@ The server gates `U`, `W`, `bgshow`, `win`, `mc`, and `radio` on the hub's start
 
 ### 1.1 Over-the-air PHY and frame timings
 
-The AX5043 radio is configured in `ShelfKit-Firmware/axsem/shared/axradio/config.c:9-17,92-94,702-737`:
+The AX5043 radio is configured in `ShelfKit-Firmware/platform/ax8052/shared/axradio/config.c:9-17,92-94,702-737`:
 
 - **Channel**: single channel at **868.300 MHz** (`axradio_phy_chanfreq[0] = 0x21656a57` with `axradio_fxtal = 26 MHz`, `config.c:702-703,775`).
 - **Modulation & rate**: FSK, `dev = 25 kHz`, `RX bw = 150 kHz`, `TXRATE = 0x00FC10` → **100.0 kbit/s on-air coded symbol rate** (`10 µs/bit`), `15 dBm` conducted (`config.c:9-10,88-96`).
@@ -268,9 +268,9 @@ Under **CEPT ERC Recommendation 70-03 (Annex 1) / ETSI EN 300 220-2**, duty cycl
 
 ### Phase 2 — Hub-only firmware + Server, **keeps current OTA format & deployed tags untouched**
 
-4. **Non-blocking hub panel refresh (`axsem/hub/src/img_rx.c`)**:
+4. **Non-blocking hub panel refresh (`probes/galileo/src/img_rx.c`)**:
    - Port `label/src/img_rx.c`'s 100 ms `refresh_cb()` timer to the hub so the hub keeps answering tag `POLL`s during its 15 s display refresh (fixes P7 failed-poll cascades; with PB5-RST cut / `HUB_EPD_SOFT_RESET=1`, host commands work during refresh too).
-5. **Hub fleet-scaling commands (`axsem/hub/src/main.c`, `common/shelflink/sl_proto.c`)**:
+5. **Hub fleet-scaling commands (`probes/galileo/src/main.c`, `common/shelflink/sl_proto.c`)**:
    - Add `U<addr>` (un-arm) and `W<addr><hh>` (per-tag one-shot `SM_RSP_DELAY` staggering) — uses `SM_RSP_DELAY` already deployed in every tag to permanently spread synchronized fleets evenly across the 300 s cycle with **zero tag battery cost**!
    - Fix P11 in `hub/src/main.c:528-542` (only clear `prearmed[i]` when `sl_reply()` succeeds).
    - Bump hub `SL_PEERS` (`sl_proto.c:3`) from `8` → `32` and optionally raise hub UART baud (`115200` → `230400`/`460800`).

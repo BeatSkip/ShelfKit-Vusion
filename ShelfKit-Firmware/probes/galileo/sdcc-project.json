@@ -1,0 +1,36 @@
+{
+  "name": "galileo",
+  "board": "axsem-8052f143",
+  "sources": [
+    "src",
+    "../../platform/ax8052/shared/axradio",
+    "../../platform/ax8052/shared/shelfhw",
+    "../../platform/ax8052/shared/shelflink",
+    "../../common/shelflink"
+  ],
+  "includes": [
+    "include",
+    "../../platform/ax8052/sdk/libmf/include",
+    "../../platform/ax8052/sdk/libaxdvk2/include",
+    "../../platform/ax8052/shared/axradio/inc",
+    "../../platform/ax8052/shared/shelfhw/inc",
+    "../../common/shelflink",
+    "../../common/shelflink/inc"
+  ],
+  "defines": [
+    "SL_PEERS=32",
+    "SL_WINDOW",
+    "SL_SEND_ONCE",
+    "SL_MAX_PAYLOAD=136",
+    "SHELF_HOST_RX_ISR=1",
+    "SHELF_BOARD_ID=SHELF_BOARD_GALILEO"
+  ],
+  "libraries": [
+    "../../platform/ax8052/lib"
+  ],
+  "build": {
+    "output_dir": "build",
+    "output_name": "firmware",
+    "hooks": {}
+  }
+}

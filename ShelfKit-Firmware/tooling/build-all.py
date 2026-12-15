@@ -3,11 +3,11 @@
 
     python ShelfKit-Firmware/tooling/build-all.py
     python ShelfKit-Firmware/tooling/build-all.py --version 1.2.0
-    python ShelfKit-Firmware/tooling/build-all.py --targets axsem,bootloader
-    python ShelfKit-Firmware/tooling/build-all.py --targets texas,silabs,solum   # the other chip families
+    python ShelfKit-Firmware/tooling/build-all.py --targets europa,bootloader
+    python ShelfKit-Firmware/tooling/build-all.py --targets io,ganymede,saturn   # the other tags
     python ShelfKit-Firmware/tooling/build-all.py --bump          # patch + 1 (or minor/major)
     python ShelfKit-Firmware/tooling/build-all.py --set 1.0.0
-    python ShelfKit-Firmware/tooling/build-all.py --targets axsem,bootloader \\
+    python ShelfKit-Firmware/tooling/build-all.py --targets europa,bootloader \\
         --define SHELF_LOG_UART=1 --out Release/debug-log     # a tag with its serial log on
 
 Each target is built from its own ``sdcc-project.json`` (the SDCC-MDF project format)
@@ -41,38 +41,35 @@ common/shelflink/inc/shelfver.h), and a line with the version, build, git commit
 and the hash of each image is appended to ``ShelfKit-Firmware/build-log.md`` - that file is
 how you find out what a tag with a given version/build is actually running.
 
-Targets, by chip family (the folder under ShelfKit-Firmware/ in brackets; the folder path
-works as a target name too, e.g. ``--targets axsem/hub``):
+Targets, by fleet name (Documentation/fleet/README.md; the folder under ShelfKit-Firmware/ in
+brackets, and the folder path works as a target name too, e.g. ``--targets probes/galileo``):
 
-* ``axsem`` (axsem/label: the AX8052F143 label), ``axsem-hub`` (axsem/hub) and
-  ``bootloader`` (axsem/bootloader): SDCC. ``all`` (the default) is these three. The old
-  names ``vusion`` and ``hub`` still work.
-* ``texas`` (texas/label: the TI CC2510 label), ``texas-hub`` (texas/hub: the 2.4 GHz hub on a
-  CC2510 adapter), ``texas-hub-cc2531`` (texas/hub-cc2531: the 802.15.4 hub on a CC2531 USB
-  stick, for EFR32 tags) and ``g1probe`` (texas/g1probe: the G1 4.4" pin finder): SDCC, from their
-  own board file.
-* ``solum`` (solum/label: the Solum label with the ZBS243): SDCC, from its own board file.
-* ``silabs`` (silabs/label: the EFR32FG22 label): the Arm GNU toolchain, read from the
+* ``europa`` (jupiter/europa: the AX8052F143 Vusion label), ``galileo`` (probes/galileo: its
+  hub) and ``bootloader`` (platform/ax8052/bootloader): SDCC. ``all`` (the default) is these three.
+* ``io`` (jupiter/io: the TI CC2510 G1 label), ``io-probe`` (jupiter/io-probe: its pin finder),
+  ``mariner`` (probes/mariner: the 2.4 GHz hub on a CC2510 adapter) and ``juno`` (probes/juno:
+  the 802.15.4 hub on a CC2531 USB stick, for EFR32 tags): SDCC, from their own board file.
+* ``saturn`` (saturn/zbs243: the SoluM label with the ZBS243): SDCC, from its own board file.
+* ``ganymede`` (jupiter/ganymede: the EFR32FG22 label): the Arm GNU toolchain, read from the
   project's ``gcc-project.json`` instead of ``sdcc-project.json``.
-* ``rp2350-hub`` (hubs/rp2350: the RP2350 hub with a CC2500 and a CC1101 on SPI): the Pico SDK
+* ``voyager`` (probes/voyager: the RP2350 hub with a CC2500 and a CC1101 on SPI): the Pico SDK
   2.x with CMake and Ninja. The SDK comes from ``PICO_SDK_PATH`` or the newest
   ``~/.pico-sdk/sdk/<version>``, picotool from ``picotool_DIR`` or ``~/.pico-sdk/picotool/<version>``.
   Writes a ``.uf2`` (drag onto the RP2350's USB drive) beside the ``.hex``.
-* ``power-meter`` (power-meter: WCH CH552T + INA219 USB CDC power analyzer): SDCC, from its own
+* ``hubble`` (telescopes/hubble: WCH CH552T + INA219 USB CDC power analyzer): SDCC, from its own
   board file.
 * ``every``: all of the above.
 
-Every target also answers to its fleet name (Documentation/fleet/README.md): ``europa``,
-``io``, ``ganymede``, ``saturn``, ``galileo``, ``juno``, ``voyager``, ``hubble``.
+The names before the fleet layout (``axsem``, ``axsem-hub``, ``texas``, ``silabs``, ``solum``,
+``g1probe``, ``texas-hub``, ``texas-hub-cc2531``, ``rp2350-hub``, ``power-meter``) still work.
 
-The release files keep their names: shelfkit-axsem, shelfkit-axsem-hub, bootloader,
-shelfkit-texas, shelfkit-silabs and shelfkit-solum (``-latest.hex`` or ``-<version>.hex``), plus
-shelfkit-axsem-full for the bootloader + label bundle.
+Release files are ``shelfkit-<target>`` (``-latest.hex`` or ``-<version>.hex``), the bootloader
+``shelfkit-ax8052-bootloader``, plus ``shelfkit-europa-full`` for the bootloader + label bundle.
 
-Only the release files of the targets being built are replaced; building ``texas`` leaves
-the Axsem files in ``Release/`` alone.
+Only the release files of the targets being built are replaced; building ``io`` leaves
+the Europa files in ``Release/`` alone.
 
-Requires SDCC on ``PATH`` or in its default Windows install; ``silabs`` also needs
+Requires SDCC on ``PATH`` or in its default Windows install; ``ganymede`` also needs
 ``arm-none-eabi-gcc`` (on ``PATH``, an Arm GNU Toolchain install or Simplicity Studio's).
 """
 
@@ -98,28 +95,26 @@ BUILD_LOG = FIRMWARE / "build-log.md"
 BOARDS = FIRMWARE / "boards"            # board definitions, by build.mcu id
 SDCC_DIRS = [Path(r"C:\Program Files\SDCC\bin"), Path(r"C:\Program Files (x86)\SDCC\bin")]
 SOURCE_SUFFIXES = {".c", ".asm", ".s", ".S"}
-# the name you pass to --targets -> folder under ShelfKit-Firmware/
-TARGETS = {"axsem": "axsem/label", "axsem-hub": "axsem/hub", "bootloader": "axsem/bootloader",
-           "texas": "texas/label", "texas-hub": "texas/hub", "texas-hub-cc2531": "texas/hub-cc2531",
-           "g1probe": "texas/g1probe", "silabs": "silabs/label", "solum": "solum/label",
-           "rp2350-hub": "hubs/rp2350", "power-meter": "power-meter"}
-# folder -> release file name (the label and the hub both call their build 'firmware', and the
-# names predate the platform folders, so they are fixed here rather than derived from the path)
-RELEASE = {"axsem/label": "shelfkit-axsem", "axsem/hub": "shelfkit-axsem-hub",
-           "axsem/bootloader": "bootloader", "texas/label": "shelfkit-texas",
-           "texas/hub": "shelfkit-texas-hub", "texas/hub-cc2531": "shelfkit-texas-hub-cc2531", "texas/g1probe": "shelfkit-g1probe",
-           "silabs/label": "shelfkit-silabs", "solum/label": "shelfkit-solum",
-           "hubs/rp2350": "shelfkit-rp2350-hub", "power-meter": "shelfkit-power-meter"}
-# The fleet names (Documentation/fleet/README.md): one moon per tag firmware, a probe per hub
-FLEET_NAMES = {"europa": "axsem", "io": "texas", "ganymede": "silabs", "saturn": "solum",
-               "galileo": "axsem-hub", "juno": "texas-hub-cc2531", "voyager": "rp2350-hub",
-               "hubble": "power-meter", "mariner": "texas-hub"}
-ALIASES = {"vusion": "axsem", "hub": "axsem-hub",           # the names before 2026-11-20
-           **FLEET_NAMES,
+# the name you pass to --targets -> folder under ShelfKit-Firmware/. The fleet names
+# (Documentation/fleet/README.md): moons are tag firmwares, probes hubs, telescopes tools.
+TARGETS = {"europa": "jupiter/europa", "io": "jupiter/io", "io-probe": "jupiter/io-probe",
+           "ganymede": "jupiter/ganymede", "saturn": "saturn/zbs243",
+           "galileo": "probes/galileo", "juno": "probes/juno", "voyager": "probes/voyager",
+           "mariner": "probes/mariner", "hubble": "telescopes/hubble",
+           "bootloader": "platform/ax8052/bootloader"}
+# folder -> release file name: shelfkit-<fleet name>
+RELEASE = {folder: f"shelfkit-{name}" for name, folder in TARGETS.items()}
+RELEASE["platform/ax8052/bootloader"] = "shelfkit-ax8052-bootloader"
+# the target names before the fleet layout (2026-12-15), and before 2026-11-20
+OLD_NAMES = {"axsem": "europa", "texas": "io", "g1probe": "io-probe", "silabs": "ganymede",
+             "solum": "saturn", "axsem-hub": "galileo", "texas-hub-cc2531": "juno",
+             "rp2350-hub": "voyager", "texas-hub": "mariner", "power-meter": "hubble",
+             "vusion": "europa", "hub": "galileo"}
+ALIASES = {**OLD_NAMES,
            **{folder: name for name, folder in TARGETS.items()}}
-GROUPS = {"all": ["axsem", "axsem-hub", "bootloader"], "every": list(TARGETS)}
-AXSEM_TAG = TARGETS["axsem"]
-AXSEM_HUB = TARGETS["axsem-hub"]
+GROUPS = {"all": ["europa", "galileo", "bootloader"], "every": list(TARGETS)}
+AXSEM_TAG = TARGETS["europa"]
+AXSEM_HUB = TARGETS["galileo"]
 AXSEM_BOOT = TARGETS["bootloader"]
 ARM_DIRS = [Path(r"C:\Program Files (x86)\Arm GNU Toolchain arm-none-eabi"),
             Path(r"C:\Program Files\Arm GNU Toolchain arm-none-eabi"),
@@ -153,7 +148,7 @@ def find_arm(name: str) -> str:
         for candidate in sorted(base.glob(f"*/bin/arm-none-eabi-{name}.exe"), reverse=True):
             return str(candidate)
     raise SystemExit(
-        f"cannot find arm-none-eabi-{name}: the silabs target needs the Arm GNU Toolchain.\n"
+        f"cannot find arm-none-eabi-{name}: the ganymede target needs the Arm GNU Toolchain.\n"
         "    Install it (winget install Arm.GnuArmEmbeddedToolchain, or from developer.arm.com)\n"
         "    or Simplicity Studio, or put its bin folder on PATH.")
 
@@ -392,7 +387,7 @@ def build_stem(name: str, version: str | None) -> str:
 
 
 def slug(name: str) -> str:
-    """axsem/hub -> shelfkit-axsem-hub: the release name of a target folder (RELEASE), not
+    """probes/galileo -> shelfkit-galileo: the release name of a target folder (RELEASE), not
     build.output_name (the label and the hub both call their build 'firmware')."""
     return RELEASE.get(name) or re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
@@ -423,7 +418,7 @@ def mem_usage(map_mem: Path) -> str:
 
 def stale_files(out_dir: Path, folder: str) -> list[Path]:
     """This target's earlier release files: <slug>-latest / <slug>-<version>, .hex and .map.
-    Another target whose name starts the same (shelfkit-axsem-hub) is not matched."""
+    Another target whose name starts the same (shelfkit-galileo) is not matched."""
     pattern = re.compile(rf"^{re.escape(slug(folder))}-(latest|\d[\w.\-]*)\.(hex|map|uf2)$")
     return [path for path in out_dir.iterdir() if path.is_file() and pattern.match(path.name)]
 
@@ -473,7 +468,7 @@ def find_pico() -> dict[str, str]:
         candidates += sorted(home.glob("ninja/*/ninja.exe"))
         ninja = str(candidates[-1]) if candidates else None
     if not cmake or not ninja:
-        raise SystemExit("the rp2350 targets need cmake and ninja on PATH")
+        raise SystemExit("the voyager target needs cmake and ninja on PATH")
     return {"sdk": sdk, "picotool": picotool, "cmake": cmake, "ninja": ninja}
 
 
@@ -640,7 +635,7 @@ def build_target(folder: str, out_dir: Path, version: str | None, clean: bool,
 
 # ── one HEX with both images in it ─────────────────────────────────────────
 # Where the bootloader's own code lives; keep in sync with -Wl-bHOME in the
-# axsem/bootloader project and with `_jmp_vector` in its main.c.
+# platform/ax8052/bootloader project and with `_jmp_vector` in its main.c.
 BOOT_BASE = 0xD800
 APP_VECTOR = 0xD7FE
 
@@ -888,7 +883,7 @@ def main(argv: list[str] | None = None) -> int:
     if full is not None:
         print(f"\nTag:  python {HERE / 'axsem-flasher.py'} {full} -p COM4")
         print("      (the full image: bootloader + application + the reset vector that")
-        print("       points at the bootloader. Flashing shelfkit-axsem-latest.hex alone overwrites")
+        print("       points at the bootloader. Flashing shelfkit-europa-latest.hex alone overwrites")
         print("       0x0000 with an ljmp to the application and BYPASSES the bootloader,")
         print("       so OTA updates can never be applied.)")
     if hub is not None:

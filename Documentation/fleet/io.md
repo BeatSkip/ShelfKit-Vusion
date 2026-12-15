@@ -3,25 +3,25 @@
 | | |
 |---|---|
 | **Name** | Io (Jupiter = SES-imagotag) |
-| **Board ID** | `0x12` (`texas/label` and `texas/g1probe`) |
+| **Board ID** | `0x12` (`jupiter/io` and `jupiter/io-probe`) |
 | **Kind** | tag |
 | **Model** | G1 4.4" BWR, PCB RFRTx006H |
 | **MCU** | TI CC2510F32 (8051, 32 KB flash, 4 KB RAM) for the radio, plus an NXP LPC1114F/302 display co-processor with its own MX25V8006E flash. The CC2510 never touches the panel. |
-| **Radio** | CC2510, 2.4 GHz, 250 kBaud MSK, 2400 MHz + ch 125 × 199.95 kHz, sync D3 91, whitening, CRC-16 (`texas/shared/cc_rf`). The stock protocol (AES) is not used. |
+| **Radio** | CC2510, 2.4 GHz, 250 kBaud MSK, 2400 MHz + ch 125 × 199.95 kHz, sync D3 91, whitening, CRC-16 (`platform/cc25xx/shared/cc_rf`). The stock protocol (AES) is not used. |
 | **Panel** | 400 × 300, black/white/red, driven through the LPC1114 over a one-way 5-wire link |
 | **Power** | 2× CR2450 |
-| **Firmware** | `ShelfKit-Firmware/texas/label` (build-all `texas`, alias `io`); pin finder `texas/g1probe` (`g1probe`) |
-| **Release file** | `shelfkit-texas-latest.hex`, `shelfkit-g1probe-latest.hex` |
-| **Flash with** | CC Debugger + TI SmartRF Flash Programmer: `SmartRFProgConsole S EPV F="Release\shelfkit-texas-latest.hex"`. The first flash erases the stock firmware and the debug lock for good. |
-| **Talks to** | Voyager (CC2500 port); `texas/hub` if a CC2510 adapter is ever bought |
-| **Status** | 2026-12-13: one unit erased and running g1probe, output not read yet. CC2510-side pins (`texas/label/include/board.h`) **unverified**. `texas/label` built, never run. The server still needs a 400×300 red-first preset. |
+| **Firmware** | `ShelfKit-Firmware/jupiter/io` (build-all `io`); pin finder `jupiter/io-probe` (`io-probe`) |
+| **Release file** | `shelfkit-io-latest.hex`, `shelfkit-io-probe-latest.hex` |
+| **Flash with** | CC Debugger + TI SmartRF Flash Programmer: `SmartRFProgConsole S EPV F="Release\shelfkit-io-latest.hex"`. The first flash erases the stock firmware and the debug lock for good. |
+| **Talks to** | Voyager (CC2500 port); `probes/mariner` if a CC2510 adapter is ever bought |
+| **Status** | 2026-12-13: one unit erased and running g1probe, output not read yet. CC2510-side pins (`jupiter/io/include/board.h`) **unverified**. `jupiter/io` built, never run. The server still needs a 400×300 red-first preset. |
 | **Units** | one, not yet given an id |
-| **Skill / deep docs** | the notes below; `texas/label`, `texas/g1probe` and `hubs/rp2350` READMEs |
+| **Skill / deep docs** | the notes below; `jupiter/io`, `jupiter/io-probe` and `probes/voyager` READMEs |
 
 ## Research notes
 
 Status 2026-12-12: research done, pins on the CC2510 side **not yet measured**. Firmware to
-find them is in `ShelfKit-Firmware/texas/g1probe`; the radio hub is `texas/hub`.
+find them is in `ShelfKit-Firmware/jupiter/io-probe`; the radio hub is `probes/mariner`.
 
 ### The board (PCB RFRTx006H)
 
@@ -52,7 +52,7 @@ with the CC2510 removed:
 5. 50 ms, CS high: the refresh runs while BUSY is high; then EN low, CS low
 
 SPI mode 0, MSB first, <= 3 MHz, ~10 us between bytes. A 1 bit is ink in both planes.
-Implemented in `ShelfKit-Firmware/texas/shared/g1epd`.
+Implemented in `ShelfKit-Firmware/platform/cc25xx/shared/g1epd`.
 
 ### CC2510 pins
 
@@ -66,19 +66,19 @@ Implemented in `ShelfKit-Firmware/texas/shared/g1epd`.
 | NFC, LEDs | unknown | - |
 
 The visual trace (from the Gemini Neon research pass) is not good enough to build on: confirm
-with `texas/g1probe` (which tries exactly these first) or with a meter from atc1441's labelled
+with `jupiter/io-probe` (which tries exactly these first) or with a meter from atc1441's labelled
 pads (EPD_CLK, EPD_MOSI, EPD_Busy, EPD_Enable, EPD_CS) to the CC2510's pins.
 
 ### Radio
 
 The stock protocol (2.4 GHz, 11 channels 2404-2479 MHz, AES) is undocumented and not needed:
 ShelfKit runs its own link. CC2510 tags and the CC2510 hub share the PHY in
-`texas/shared/cc_rf` (2400 MHz + channel x 200 kHz, default channel 125 = 2425 MHz,
+`platform/cc25xx/shared/cc_rf` (2400 MHz + channel x 200 kHz, default channel 125 = 2425 MHz,
 250 kbit/s MSK, CRC-16) and the same ShelfLink frames as the 868 MHz Axsem fleet, so the
 server sees the same `POLL` lines and sends the same `S`/`B` commands.
 
 **A CC2511 dongle is not a drop-in hub.** It has a 48 MHz crystal (every frequency and data
-rate register differs) and native USB instead of a UART; `texas/hub` is written for a CC2510
+rate register differs) and native USB instead of a UART; `probes/mariner` is written for a CC2510
 with a 26 MHz crystal behind a USB-serial chip.
 
 ### Flashing
@@ -86,7 +86,7 @@ with a 26 MHz crystal behind a USB-serial chip.
 CC Debugger + SmartRF Flash Programmer (installed: `SmartRFProgConsole.exe`):
 
 ```
-SmartRFProgConsole S EPV F="Release\shelfkit-g1probe-latest.hex"    # erases the stock firmware
+SmartRFProgConsole S EPV F="Release\shelfkit-io-probe-latest.hex"    # erases the stock firmware
 SmartRFProgConsole S R F="dump.hex"                                  # read back (unlocked chips)
 ```
 
@@ -96,7 +96,7 @@ VCC sense, DD, DC, RESET and GND on the header.
 
 ### Power mode 2 and flash (CC2510, from TI's documents)
 
-Collected by a Gemini Neon research pass, used in `texas/label/src/pm.c` and `idrec.c`:
+Collected by a Gemini Neon research pass, used in `jupiter/io/src/pm.c` and `idrec.c`:
 
 - **PM2 entry** (SWRZ014D issue 1, "part may hang in power mode"): from the HS RC oscillator,
   26 MHz crystal powered down, flash cache off (`MEMCTR |= 2`), `SLEEP = 0x06`, 3 NOPs, then a

@@ -1,6 +1,6 @@
 # Power audit, 2026-12-12 (Axsem tag + hub)
 
-Read-only audit by Gemini Neon of `axsem/label`, `axsem/hub`, `axsem/shared`, `common/shelflink`
+Read-only audit by Gemini Neon of `jupiter/europa`, `probes/galileo`, `platform/ax8052/shared`, `common/shelflink`
 and the server push path, after builds 44–55. Nothing here is implemented yet; figures are
 estimates from datasheets and code paths, not measurements. Spot-checked in code: P1a
 (`extflash_power_down()` is a no-op with `SHELF_NFC_RAIL_HOLD 1`), P4 (`SHELF_LOG_MUTE 0`),

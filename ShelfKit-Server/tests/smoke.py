@@ -1183,9 +1183,9 @@ def main() -> int:
                   not st_r["result"]["isError"] and st_body["admin"]["pid"] == os.getpid()
                   and isinstance(st_body["tags"], list), st_body)
             for bad_path in (
-                "Release/shelfkit-axsem-full-latest.hex",
-                "Release/shelfkit-axsem-bootloader-latest.hex",
-                "Release/shelfkit-g1probe-latest.hex",
+                "Release/shelfkit-europa-full-latest.hex",
+                "Release/shelfkit-ax8052-bootloader-latest.hex",
+                "Release/shelfkit-io-probe-latest.hex",
             ):
                 blk = mcp_server.handle_message({
                     "jsonrpc": "2.0", "id": 4, "method": "tools/call",
@@ -1196,7 +1196,7 @@ def main() -> int:
                 "jsonrpc": "2.0", "id": 5, "method": "tools/call",
                 "params": {"name": "shelfkit_tag_action",
                            "arguments": {"action": "ota", "tag": "0100",
-                                         "path": "Release/shelfkit-axsem-hub-latest.hex"}},
+                                         "path": "Release/shelfkit-galileo-latest.hex"}},
             })
             check("MCP OTA refuses hub image", ota_hub["result"]["isError"], ota_hub)
             cancel_noarg = mcp_server.handle_message({

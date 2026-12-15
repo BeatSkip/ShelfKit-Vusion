@@ -17,7 +17,7 @@
  *   3. In hub banners as board=hh.
  * An OTA update goes only to a tag whose board id equals the image's: the server checks it
  * before sending, and the tag checks the marker in the bytes it receives before it commits
- * the image (axsem/label/src/fw_rx.c).
+ * the image (jupiter/europa/src/fw_rx.c).
  *
  * Keep in step with ShelfKit-Server/shelfkit/firmware.py BOARDS and Documentation/fleet.
  */
@@ -29,26 +29,26 @@
 #define SHELF_BOARD_NONE        0xFF
 
 /* Jupiter = SES-imagotag */
-#define SHELF_BOARD_EUROPA      0x11    /* Vusion 2.6" BWR, AX8052F143 (axsem/label) */
-#define SHELF_BOARD_IO          0x12    /* G1 4.4" BWR, CC2510 + LPC1114 (texas/label, texas/g1probe) */
-#define SHELF_BOARD_GANYMEDE    0x13    /* V300 7.4" BWRY, EFR32FG22 (silabs/label) */
+#define SHELF_BOARD_EUROPA      0x11    /* Vusion 2.6" BWR, AX8052F143 (jupiter/europa) */
+#define SHELF_BOARD_IO          0x12    /* G1 4.4" BWR, CC2510 + LPC1114 (jupiter/io, jupiter/io-probe) */
+#define SHELF_BOARD_GANYMEDE    0x13    /* V300 7.4" BWRY, EFR32FG22 (jupiter/ganymede) */
 #define SHELF_BOARD_CALLISTO    0x14    /* reserved: the next SES-imagotag model */
 
-/* Saturn = SoluM. 0x20 = a ZBS243 label whose model has no moon yet (solum/label);
+/* Saturn = SoluM. 0x20 = a ZBS243 label whose model has no moon yet (saturn/zbs243);
  * moons by size: Mimas 0x21, Enceladus 0x22, Tethys 0x23, Dione 0x24, Rhea 0x25, Titan 0x26 */
 #define SHELF_BOARD_SATURN      0x20
 
 /* 0x3x Uranus = Hanshow, 0x4x Neptune = Pricer, 0x5x Mars = our own boards: reserved */
 
 /* Probes = hubs */
-#define SHELF_BOARD_GALILEO     0xA1    /* AX8052 hub (axsem/hub) */
-#define SHELF_BOARD_JUNO        0xA2    /* CC2531 USB stick hub (texas/hub-cc2531) */
-#define SHELF_BOARD_VOYAGER     0xA3    /* RP2350 + CC2500 + CC1101 (hubs/rp2350) */
+#define SHELF_BOARD_GALILEO     0xA1    /* AX8052 hub (probes/galileo) */
+#define SHELF_BOARD_JUNO        0xA2    /* CC2531 USB stick hub (probes/juno) */
+#define SHELF_BOARD_VOYAGER     0xA3    /* RP2350 + CC2500 + CC1101 (probes/voyager) */
 #define SHELF_BOARD_PIONEER     0xA4    /* reserved: ESP32-S3 Wi-Fi hub */
-#define SHELF_BOARD_MARINER     0xA5    /* CC2510 USB-serial adapter hub (texas/hub), no hardware */
+#define SHELF_BOARD_MARINER     0xA5    /* CC2510 USB-serial adapter hub (probes/mariner), no hardware */
 
 /* Telescopes = tools */
-#define SHELF_BOARD_HUBBLE      0xE1    /* CH552T + INA219 power meter (power-meter) */
+#define SHELF_BOARD_HUBBLE      0xE1    /* CH552T + INA219 power meter (telescopes/hubble) */
 
 #define SHELF_BOARD_INFO_LEN    6
 

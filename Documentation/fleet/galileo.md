@@ -10,13 +10,13 @@
 | **Radio** | AX5043, 868/869 MHz, radio profiles 0-6, switched by the server (`F<hh>`) |
 | **Panel** | present but off (`HUB_DISPLAY 0` since 1.1.0-62) |
 | **Power** | USB, through the adapter |
-| **Firmware** | `ShelfKit-Firmware/axsem/hub` (build-all `axsem-hub`, alias `galileo`) |
-| **Release file** | `shelfkit-axsem-hub-latest.hex` (application only) |
-| **Flash with** | `python ShelfKit-Firmware/tooling/axsem-flasher.py Release/shelfkit-axsem-hub-latest.hex -p COM4`, or the server's Flash button / MCP `shelfkit_flash_serial` |
+| **Firmware** | `ShelfKit-Firmware/probes/galileo` (build-all `galileo`) |
+| **Release file** | `shelfkit-galileo-latest.hex` (application only) |
+| **Flash with** | `python ShelfKit-Firmware/tooling/axsem-flasher.py Release/shelfkit-galileo-latest.hex -p COM4`, or the server's Flash button / MCP `shelfkit_flash_serial` |
 | **Talks to** | Europa |
 | **Status** | **In service** on COM4: 1.1.0-66, 460800 baud negotiated by the server (DMA0 UART RX) |
 | **Units** | Galileo (one) |
-| **Skill / deep docs** | `axsem-expert` skill; [`axsem/hub/README.md`](../../ShelfKit-Firmware/axsem/hub/README.md) (host protocol, banner flags, memory) |
+| **Skill / deep docs** | `axsem-expert` skill; [`probes/galileo/README.md`](../../ShelfKit-Firmware/probes/galileo/README.md) (host protocol, banner flags, memory) |
 
 The host protocol in full: windows (`N`), multicast (`M`), un-arm (`U`), one-shot wait (`W`),
 radio profiles (`F`) and fast UART (`H4`/`H1`). The other hubs implement the base set

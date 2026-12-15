@@ -1718,7 +1718,7 @@ function renderInspector() {
   paintGlass(ui.inspectorGlass, row, 4);
 
   const newest = (state?.firmware || []).find(
-    (file) => file.ok && file.build && !/hub|bootloader/i.test(file.name));
+    (file) => file.ok && file.build && isTagFirmware(file));
   const reported = row.fw ? `${row.fw.version}-${row.fw.build}` : null;
   const outdated = reported && newest && newest.build !== reported;
   const facts = [
@@ -1839,7 +1839,7 @@ function renderInspector() {
     : "");
   const lines = [];
   if (hubBlind) {
-    lines.push(["bad", "This hub's firmware drops read-back data. Flash shelfkit-axsem-hub-latest.hex, then reload."]);
+    lines.push(["bad", "This hub's firmware drops read-back data. Flash shelfkit-galileo-latest.hex, then reload."]);
   }
   if (mine && Array.isArray(dump.summary)) lines.push(...dump.summary.map((line) => [null, line]));
   if (mine && dump.error) lines.push(["bad", dump.error]);
@@ -1880,8 +1880,14 @@ async function saveInspector(event) {
 /** Queue a command for one tag and report it in the page's words. */
 // Only application images belong on a tag: a full bundle carries the bootloader,
 // and the hub and bootloader files are not tag applications at all.
+// A tag image: by its board id (below 0xA0 = a moon, shelfboard.h), else by its name.
+function isTagFirmware(file) {
+  if (file.board != null) return file.board < 0xa0;
+  return !/hub|galileo|bootloader/i.test(file.name);
+}
+
 function tagFirmwares() {
-  return (state?.firmware || []).filter((file) => file.ok && !/hub|bootloader/i.test(file.name));
+  return (state?.firmware || []).filter((file) => file.ok && isTagFirmware(file));
 }
 
 // Fill a firmware <select> (inspector, bulk bar), keeping the choice across refreshes.
@@ -2826,7 +2832,7 @@ function renderHub() {
   const blind = caps.show === false;
   ui.displayWarning.hidden = !blind;
   setText(ui.displayWarning, blind
-    ? "This hub's firmware can't draw on its panel. Flash shelfkit-axsem-hub-latest.hex to use this."
+    ? "This hub's firmware can't draw on its panel. Flash shelfkit-galileo-latest.hex to use this."
     : "");
   ui.displayRefresh.disabled = !display.enabled || blind;
   setText(ui.displayResult, display.last_result ? `Last redraw: ${display.last_result}` : "");

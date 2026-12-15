@@ -51,7 +51,7 @@ long-lived poll connection per browser tab. The API is small and boring:
     POST /api/tags/<hex>           {"alias": "...", "notes": "...", "grid_row": 1, "grid_col": 3}
     POST /api/tags/layout          {"tags": [{"hex", "grid_row", "grid_col"}], "shelf_names": {}}
     POST /api/tags/<hex>/assign    {"id": "0100"}  (empty = next free) over the hub port
-    POST /api/tags/<hex>/flash     {"path": "Release/shelfkit-axsem-....hex"}  OTA firmware update
+    POST /api/tags/<hex>/flash     {"path": "Release/shelfkit-europa-....hex"}  OTA firmware update
     POST /api/firmware/multicast   {"tags": ["0100", ...], "path": "..."}  one broadcast, many tags
     POST /api/firmware/multicast/cancel
     POST /api/tags/<hex>/forget    delete the server's record of one tag

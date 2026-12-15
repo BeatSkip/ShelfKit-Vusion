@@ -22,7 +22,7 @@ notices a magic sequence and copies — it has no radio code at all.
 Nothing about the hub changes: firmware frames are DATA frames like image chunks,
 so the existing reliable relay (one frame in flight, ACK per frame) carries them.
 
-## SPI flash layout — `ShelfKit-Firmware/axsem/shared/shelfota/inc/shelfota.h`
+## SPI flash layout — `ShelfKit-Firmware/platform/ax8052/shared/shelfota/inc/shelfota.h`
 
 | SPI offset | Contents |
 |---|---|
@@ -70,7 +70,7 @@ boots the application that is still there.
 The CRC is CRC-16/CCITT (poly `0x1021`, init `0xFFFF`) over the image bytes, so
 the sender, the tag and the bootloader share one definition (`ota_crc16`).
 
-## Application side — `axsem/label/src/fw_rx.c`
+## Application side — `jupiter/europa/src/fw_rx.c`
 
 - No buffers: each chunk goes straight to the flash and is folded into the CRC.
 - `BEGIN` erases up to ~0.3 s worth of sectors, so the sender waits before the
@@ -90,7 +90,7 @@ logs `fw wrong board` and drops the transfer. Images built before 1.1.0-69 have 
 1.1.0-69 tag refuses them: downgrade over serial. The server, and `ota-send.py --board`, check the
 same thing before sending anything.
 
-## Bootloader side — `axsem/bootloader/src/main.c`
+## Bootloader side — `platform/ax8052/bootloader/src/main.c`
 
 Deliberately plain: bit-banged SPI, one 32-byte buffer, no radio.
 
@@ -123,9 +123,9 @@ The bootloader moved from `0xE400` to `0xD800` for this feature: at `0xE400` it 
 SDCC's reentrant support for the shared CRC/header code).
 
 A tag that has no bootloader yet gets one with the merged HEX from
-`build-all.py` (`shelfkit-axsem-full-*.hex`), which contains both images and already has the
+`build-all.py` (`shelfkit-europa-full-*.hex`), which contains both images and already has the
 application's entry in the jump-vector slot — see
-[ShelfKit-Firmware/axsem/bootloader/README.md](../ShelfKit-Firmware/axsem/bootloader/README.md#installing-the-bootloader-and-the-application-at-once).
+[ShelfKit-Firmware/platform/ax8052/bootloader/README.md](../ShelfKit-Firmware/platform/ax8052/bootloader/README.md#installing-the-bootloader-and-the-application-at-once).
 
 ### The reset after an update
 
@@ -142,7 +142,7 @@ resetting into a boot that has nothing to apply.
 ### The reset vector is part of the bootloader
 
 The bootloader only runs if `0x0000` holds `ljmp 0xD838`. That is what
-`Release/shelfkit-axsem-full-*.hex` writes, together with the application entry at
+`Release/shelfkit-europa-full-*.hex` writes, together with the application entry at
 `0xD7FE`. Flashing the application hex on its own puts `ljmp 0x021B` at `0x0000`,
 which starts the application directly: the OTA image is stored in SPI flash and
 never applied, because nothing ever looks at it. The build script's "Tag:" line
@@ -174,8 +174,8 @@ From the server: **Fleet** → click the tag → **Firmware update** → pick th
 From a shell:
 
 ```
-python ShelfKit-Firmware/tooling/build-all.py                  # Release/shelfkit-axsem-<date>-<hash>.hex
-python ShelfKit-Firmware/tooling/ota-send.py Release/shelfkit-axsem-…​.hex --addr 0100 -p COM4
+python ShelfKit-Firmware/tooling/build-all.py                  # Release/shelfkit-europa-<date>-<hash>.hex
+python ShelfKit-Firmware/tooling/ota-send.py Release/shelfkit-europa-…​.hex --addr 0100 -p COM4
 ```
 
 `ota-send.py` converts the Intel HEX to the binary the tag wants (gap-filling with

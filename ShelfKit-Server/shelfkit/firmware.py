@@ -3,7 +3,7 @@
 One place for the wire format, shared by the server's Reflash action and by
 tooling/ota-send.py, so the two cannot disagree about an opcode or the CRC. The
 constants mirror `common/shelflink/inc/shelfmsg.h` and
-`axsem/shared/shelfota/inc/shelfota.h`.
+`platform/ax8052/shared/shelfota/inc/shelfota.h`.
 """
 
 from __future__ import annotations
@@ -188,9 +188,19 @@ def board_info(image: bytes) -> int | None:
 
 def file_board(path: Path) -> int | None:
     """board_info() of a .hex/.bin on disk (None if it has no marker or does not load)."""
+    path = Path(path)
     try:
-        return board_info(load_image(Path(path)))
+        return board_info(load_image(path))
     except ImageError:
+        pass
+    # not a 64 KB AX8052 image (an RP2350 one sits at 0x10000000): scan the data records
+    try:
+        data = bytearray()
+        for line in path.read_text(encoding="ascii", errors="replace").splitlines():
+            if line.startswith(":") and len(line) >= 11 and line[7:9] == "00":
+                data += bytes.fromhex(line[9:9 + 2 * int(line[1:3], 16)])
+        return board_info(bytes(data))
+    except (OSError, ValueError):
         return None
 
 

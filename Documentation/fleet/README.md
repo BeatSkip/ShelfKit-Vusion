@@ -25,21 +25,21 @@ Planets with no tags yet are reserved, so new brands land in a predictable place
 
 | Name | Tag | MCU / radio | Air interface | Firmware (`build-all` target) | Release file | Flashed with | Hub | Status |
 |---|---|---|---|---|---|---|---|---|
-| [**Europa**](europa.md) (Jupiter) | SES-imagotag Vusion 2.6" BWR (UU340) | AX8052F143 (8051 + AX5043) | 868 MHz FSK, ShelfLink | `axsem/label` (`axsem`, alias `europa`) + `axsem/bootloader` | `shelfkit-axsem-full-*.hex` (first flash), `shelfkit-axsem-*.hex` (OTA) | AXSDB debugger (blank board), serial bootloader, OTA | Galileo | **In service:** Europa-3DEA, -E1D6, -5F6C, -55FD |
-| [**Io**](io.md) (Jupiter) | SES-imagotag G1 4.4" BWR (RFRTx006H) | CC2510F32 + LPC1114 display co-processor | 2.4 GHz 250 kBaud MSK, ch 125 | `texas/label` (`texas`, alias `io`); pin finder `texas/g1probe` (`g1probe`) | `shelfkit-texas-*.hex`, `shelfkit-g1probe-*.hex` | CC Debugger + SmartRF Flash Programmer | Voyager (CC2500) | One unit erased, running g1probe; pins unverified; label not yet run |
-| [**Ganymede**](ganymede.md) (Jupiter) | SES-imagotag V300 7.4" BWRY (GU140, RFRTx026D) | EFR32FG22C121 (Cortex-M33) | IEEE 802.15.4, ch 25, PAN 0x535A | `silabs/label` (`silabs`, alias `ganymede`) | `shelfkit-silabs-*.hex` | SWD (unlock = mass erase first) | Juno | Skeleton firmware; none flashed; no working SWD probe yet |
+| [**Europa**](europa.md) (Jupiter) | SES-imagotag Vusion 2.6" BWR (UU340) | AX8052F143 (8051 + AX5043) | 868 MHz FSK, ShelfLink | `jupiter/europa` (`europa`) + `platform/ax8052/bootloader` | `shelfkit-europa-full-*.hex` (first flash), `shelfkit-europa-*.hex` (OTA) | AXSDB debugger (blank board), serial bootloader, OTA | Galileo | **In service:** Europa-3DEA, -E1D6, -5F6C, -55FD |
+| [**Io**](io.md) (Jupiter) | SES-imagotag G1 4.4" BWR (RFRTx006H) | CC2510F32 + LPC1114 display co-processor | 2.4 GHz 250 kBaud MSK, ch 125 | `jupiter/io` (`io`); pin finder `jupiter/io-probe` (`io-probe`) | `shelfkit-io-*.hex`, `shelfkit-io-probe-*.hex` | CC Debugger + SmartRF Flash Programmer | Voyager (CC2500) | One unit erased, running g1probe; pins unverified; label not yet run |
+| [**Ganymede**](ganymede.md) (Jupiter) | SES-imagotag V300 7.4" BWRY (GU140, RFRTx026D) | EFR32FG22C121 (Cortex-M33) | IEEE 802.15.4, ch 25, PAN 0x535A | `jupiter/ganymede` (`ganymede`) | `shelfkit-ganymede-*.hex` | SWD (unlock = mass erase first) | Juno | Skeleton firmware; none flashed; no working SWD probe yet |
 | *Callisto* (Jupiter) | free: the next SES-imagotag model | | | | | | | |
-| [**Saturn**](saturn.md) (moons not assigned yet) | SoluM ZBS243 labels | ZBS243 (8051 + 802.15.4) | IEEE 802.15.4 | `solum/label` (`solum`, alias `saturn`) | `shelfkit-solum-*.hex` | to be decided | Juno | Skeleton; no model chosen |
+| [**Saturn**](saturn.md) (moons not assigned yet) | SoluM ZBS243 labels | ZBS243 (8051 + 802.15.4) | IEEE 802.15.4 | `saturn/zbs243` (`saturn`) | `shelfkit-saturn-*.hex` | to be decided | Juno | Skeleton; no model chosen |
 
 ## Hubs and tools
 
 | Name | Hardware | Radio(s) | Serves | Firmware (`build-all` target) | Release file | Flashed with | Status |
 |---|---|---|---|---|---|---|---|
-| [**Galileo**](galileo.md) | A Europa board running hub firmware | AX5043, 868 MHz | Europa | `axsem/hub` (`axsem-hub`, alias `galileo`) | `shelfkit-axsem-hub-*.hex` | serial bootloader (server: Flash) | **In service** on COM4, 460800 baud |
-| [**Juno**](juno.md) -1 / -2 | CC2531 USB stick | CC2531, 802.15.4 | Ganymede, later Saturn | `texas/hub-cc2531` (`texas-hub-cc2531`, alias `juno`) | `shelfkit-texas-hub-cc2531-*.hex` | CC Debugger + SmartRF Flash Programmer | Built, not flashed |
-| [**Voyager**](voyager.md) | RP2350 (Pico 2) + CC2500 + CC1101 modules | CC2500 2.4 GHz, CC1101 868 MHz | Io (hub), Europa (listens only) | `hubs/rp2350` (`rp2350-hub`, alias `voyager`) | `shelfkit-rp2350-hub-*.uf2` | BOOTSEL drive, or open a port at 1200 baud | Built, not run |
-| [**Hubble**](hubble.md) | CH552T + INA219 power meter | none | measures any board | `power-meter` (`power-meter`, alias `hubble`) | `shelfkit-power-meter-*.hex` | WCH ROM bootloader (`wchisp`) | Built, not run |
-| **Mariner** | CC2510 USB adapter | CC2510, 2.4 GHz | Io | `texas/hub` (`texas-hub`, alias `mariner`) | `shelfkit-texas-hub-*.hex` | CC Debugger | No hardware owned (the "CC2510 adapter" turned out to be a CC2531); Voyager does this job |
+| [**Galileo**](galileo.md) | A Europa board running hub firmware | AX5043, 868 MHz | Europa | `probes/galileo` (`galileo`) | `shelfkit-galileo-*.hex` | serial bootloader (server: Flash) | **In service** on COM4, 460800 baud |
+| [**Juno**](juno.md) -1 / -2 | CC2531 USB stick | CC2531, 802.15.4 | Ganymede, later Saturn | `probes/juno` (`juno`) | `shelfkit-juno-*.hex` | CC Debugger + SmartRF Flash Programmer | Built, not flashed |
+| [**Voyager**](voyager.md) | RP2350 (Pico 2) + CC2500 + CC1101 modules | CC2500 2.4 GHz, CC1101 868 MHz | Io (hub), Europa (listens only) | `probes/voyager` (`voyager`) | `shelfkit-voyager-*.uf2` | BOOTSEL drive, or open a port at 1200 baud | Built, not run |
+| [**Hubble**](hubble.md) | CH552T + INA219 power meter | none | measures any board | `telescopes/hubble` (`hubble`) | `shelfkit-hubble-*.hex` | WCH ROM bootloader (`wchisp`) | Built, not run |
+| **Mariner** | CC2510 USB adapter | CC2510, 2.4 GHz | Io | `probes/mariner` (`mariner`) | `shelfkit-mariner-*.hex` | CC Debugger | No hardware owned (the "CC2510 adapter" turned out to be a CC2531); Voyager does this job |
 
 ## Which hub can talk to which tag
 
@@ -51,7 +51,7 @@ same line protocol (`P V Q L G S B`, see [wireless-link.md](../wireless-link.md)
 | **Galileo** (AX5043) | yes | | | |
 | **Voyager** CC2500 port | | yes | | |
 | **Voyager** CC1101 port | listens only (profiles 3/4) | | | |
-| **Juno** (CC2531) | | | yes | yes, once `solum/label` has a radio driver |
+| **Juno** (CC2531) | | | yes | yes, once `saturn/zbs243` has a radio driver |
 
 ## Board IDs
 
@@ -100,9 +100,14 @@ The ID is used in three places:
 2. Give it the next free ID in `shelfboard.h` (and `BOARDS` in `ShelfKit-Server/shelfkit/firmware.py`),
    set `SHELF_BOARD_ID` in its project, and put `SHELF_BOARD_INFO_DEFINE;` in one source file.
 3. Copy [_template.md](_template.md) to `<moon>.md` and fill in the card at the top.
-4. Add a row to the tables above, and an alias in `ShelfKit-Firmware/tooling/build-all.py`
-   (`ALIASES`).
+4. Put its firmware in `ShelfKit-Firmware/<planet>/<moon>/` (a hub in `probes/<name>/`, a tool in
+   `telescopes/<name>/`), add it to `TARGETS` in `ShelfKit-Firmware/tooling/build-all.py` (the
+   release file becomes `shelfkit-<name>-*`), and, if it is not an AX8052 board, add
+   `shelfkit-<name>` to `OTHER_FAMILIES` in `ShelfKit-Server/shelfkit/flasher.py`. Add a row to
+   the tables above.
 5. Add a line to the [fleet skill](../../.agents/skills/shelfkit-fleet/SKILL.md).
 
-The release files keep their old names (`shelfkit-axsem-*`, `shelfkit-texas-*`...). The server
-and the tools rely on them, so the moon names are aliases on top, not renames.
+Folders, build-all targets and release files all carry the fleet name (since 2026-12-15):
+`ShelfKit-Firmware/jupiter/europa` → `--targets europa` → `Release/shelfkit-europa-latest.hex`.
+Code shared by the boards on one chip lives in `ShelfKit-Firmware/platform/<chip>/`. The old
+build-all target names (`axsem`, `texas`, `axsem-hub`...) still work.

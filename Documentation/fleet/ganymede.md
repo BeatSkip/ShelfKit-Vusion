@@ -7,16 +7,16 @@
 | **Kind** | tag |
 | **Model** | V300 7.4 BWRY GU140, FCC model EDG3-0740-A, PCB RFRTx026D |
 | **MCU** | Silicon Labs EFR32FG22C121F256GM40 (Cortex-M33, 256 KB flash, 32 KB RAM), HFXO 38.4 MHz |
-| **Radio** | EFR32 RAIL, IEEE 802.15.4 O-QPSK 250 kbit/s, ch 25 (2475 MHz), PAN 0x535A (`texas/shared/cc_rf/inc/cc_rf.h`) |
+| **Radio** | EFR32 RAIL, IEEE 802.15.4 O-QPSK 250 kbit/s, ch 25 (2475 MHz), PAN 0x535A (`platform/cc25xx/shared/cc_rf/inc/cc_rf.h`) |
 | **Panel** | Pervasive Displays E2741QS0B3, 7.4" black/white/red/yellow (Spectra 4), 24-pin FPC |
 | **Power** | 4× CR2450 |
-| **Firmware** | `ShelfKit-Firmware/silabs/label` (build-all `silabs`, alias `ganymede`) |
-| **Release file** | `shelfkit-silabs-latest.hex` |
+| **Firmware** | `ShelfKit-Firmware/jupiter/ganymede` (build-all `ganymede`) |
+| **Release file** | `shelfkit-ganymede-latest.hex` |
 | **Flash with** | SWD on the two back pads (SWCLK PA01, SWDIO PA02) + nRESET: J-Link / Simplicity Commander, or an RP2040/RP2350 running debugprobe. The first step is a mass-erase unlock, which removes the stock firmware for good. |
 | **Talks to** | Juno |
-| **Status** | Research only. `silabs/label` is a skeleton (no radio or panel driver, placeholder pins), now buildable with arm-none-eabi-gcc 14.2. No working SWD probe yet (2026-12-14). |
+| **Status** | Research only. `jupiter/ganymede` is a skeleton (no radio or panel driver, placeholder pins), now buildable with arm-none-eabi-gcc 14.2. No working SWD probe yet (2026-12-14). |
 | **Units** | none flashed |
-| **Skill / deep docs** | the notes below; `silabs/label` README |
+| **Skill / deep docs** | the notes below; `jupiter/ganymede` README |
 
 ## Research notes
 
@@ -100,13 +100,13 @@ Pervasive Displays 7.4" BWRY "Medium" (Spectra 4), **E2741QS0B3**, 24-pin FPC.
 The stock firmware uses a proprietary, encrypted 2.4 GHz FSK protocol (11 channels of 1 MHz);
 nothing about it is public. ShelfKit replaces it: the FG22 runs IEEE 802.15.4 O-QPSK through
 RAIL (`RAIL_IEEE802154_Config2p4GHzRadio`), proven on this exact board by the OEPL port. The
-hub is a CC2531 USB stick: [ShelfKit-Firmware/texas/hub-cc2531](../../ShelfKit-Firmware/texas/hub-cc2531/README.md)
+hub is a CC2531 USB stick: [ShelfKit-Firmware/probes/juno](../../ShelfKit-Firmware/probes/juno/README.md)
 (channel 25, PAN `0x535A`, plain 802.15.4 data frames carrying ShelfLink).
 
 ### To do
 
 1. Solder SWD (+ nRESET, GND, 3 V) to a J-Link; `commander security status`; read DEVINFO.
 2. Unlock (mass erase, irreversible), then bring-up: LED blink, panel OTP read, one refresh.
-3. `silabs/label`: switch to the C121 (QFN40) and the right flash size; RAIL 802.15.4 driver;
+3. `jupiter/ganymede`: switch to the C121 (QFN40) and the right flash size; RAIL 802.15.4 driver;
    panel driver from the sequence above.
 4. Server: a 800×480 BWRY display preset (the 4th colour, yellow, is new for ShelfKit).

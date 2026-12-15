@@ -104,11 +104,16 @@ def same_port(a: str, b: str) -> bool:
     return bool(a) and bool(b) and a.strip().casefold() == b.strip().casefold()
 
 
-# Release/ also holds the other chip families' builds (texas/label: CC2510, silabs/label:
-# EFR32FG22, solum/label: ZBS243). They are not AX8052 images: never offer them to an Axsem
-# tag or hub.
-OTHER_FAMILIES = ("shelfkit-texas", "shelfkit-silabs", "shelfkit-solum", "shelfkit-g1probe",
+# Release/ also holds the other boards' builds (Io, Ganymede, Saturn, Juno, Mariner, Voyager,
+# Hubble: Documentation/fleet/README.md). They are not AX8052 images: never offer them to a
+# Europa tag or a Galileo hub. The AX8052 ones are shelfkit-europa*, shelfkit-galileo* and
+# shelfkit-ax8052-bootloader*. The names before the fleet layout (2026-12-15) are listed too.
+OTHER_FAMILIES = ("shelfkit-io", "shelfkit-ganymede", "shelfkit-saturn", "shelfkit-juno",
+                  "shelfkit-mariner", "shelfkit-voyager", "shelfkit-hubble",
+                  "shelfkit-texas", "shelfkit-silabs", "shelfkit-solum", "shelfkit-g1probe",
                   "shelfkit-rp2350", "shelfkit-power-meter")
+# board ids (shelfboard.h) of the images this flasher may program: Europa, Galileo
+AX8052_BOARDS = (0x11, 0xA1)
 
 
 def axsem_image(name: str) -> bool:
@@ -121,7 +126,7 @@ def hex_kind(name: str) -> str:
         return "full"
     if "bootloader" in low:
         return "bootloader"
-    if "hub" in low:
+    if "hub" in low or "galileo" in low:
         return "hub"
     return "app"
 
@@ -250,6 +255,11 @@ class Flasher:
         if not axsem_image(file.name):
             return {"ok": False, "error": f"{file.name} is built for another chip family, "
                                           "not the AX8052 this flasher programs."}
+        from .firmware import board_name, file_board
+        board = file_board(file)
+        if board is not None and board not in AX8052_BOARDS:
+            return {"ok": False, "error": f"{file.name} is built for {board_name(board)}, "
+                                          "not an AX8052 board (Europa or Galileo)."}
 
         exe = None
         if method == "debugger":

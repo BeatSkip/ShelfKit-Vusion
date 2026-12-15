@@ -9,10 +9,10 @@ estimate from `Documentation/power-audit-2026-12-12.md`, not a measurement.
 
 | # | Change | Where | Expected saving (est.) |
 |---|---|---|---|
-| P1a | SPI flash into deep power-down (`0xB9`) while the rail is held; released (`0xAB`) before an OTA reset | `axsem/label/src/flash.c`, `fw_rx.c` | 20–25 µA |
-| P1b | Panel (IL0373) into deep sleep at boot instead of standby until the first image | `axsem/label/src/epd.c` `epd_boot_sleep()`, `main.c` | ~33 µA until the first image |
-| P2 | After a Sleep wake, the FRC tuning the last calibration reached is written back and topped up with 8 updates instead of a 128-update calibration from scratch (~125 ms in Standby on every wake, ~75 wakes per panel refresh). Switch: `SHELF_FRC_FAST_RESUME` (1), `SHELF_FRC_RESUME_UPDATES` (8) | `axsem/shared/shelfhw/shelfhw.c` | 0.5–1.5 µA + ~4 mAs per image |
-| P4 | Tag log muted by default (`SHELF_LOG_MUTE 1`, as the comments always said), and the 8-register radio snapshot after every radio wake is only compiled into log builds | `axsem/label/include/shelf_config.h`, `main.c` | ~0.5 µA (1.15 µA at 120 s polls) |
+| P1a | SPI flash into deep power-down (`0xB9`) while the rail is held; released (`0xAB`) before an OTA reset | `jupiter/europa/src/flash.c`, `fw_rx.c` | 20–25 µA |
+| P1b | Panel (IL0373) into deep sleep at boot instead of standby until the first image | `jupiter/europa/src/epd.c` `epd_boot_sleep()`, `main.c` | ~33 µA until the first image |
+| P2 | After a Sleep wake, the FRC tuning the last calibration reached is written back and topped up with 8 updates instead of a 128-update calibration from scratch (~125 ms in Standby on every wake, ~75 wakes per panel refresh). Switch: `SHELF_FRC_FAST_RESUME` (1), `SHELF_FRC_RESUME_UPDATES` (8) | `platform/ax8052/shared/shelfhw/shelfhw.c` | 0.5–1.5 µA + ~4 mAs per image |
+| P4 | Tag log muted by default (`SHELF_LOG_MUTE 1`, as the comments always said), and the 8-register radio snapshot after every radio wake is only compiled into log builds | `jupiter/europa/include/shelf_config.h`, `main.c` | ~0.5 µA (1.15 µA at 120 s polls) |
 | P8 | Server: no pre-arm (`Q<addr>`) at the start of a push. Every push starts from the tag's poll, whose reply was already flagged; the extra Q armed the *next* poll, so after every push the tag was told "data follows" with nothing queued, held its receiver for the whole 2 s window and stayed in 30 s burst polling. Failed frames and deferred jobs still re-arm | `ShelfKit-Server/shelfkit/app.py` `_send_worker` | ~0.55 µA (2.7 µA at 10 images/day) |
 | P10 (part) | The tag no longer links the hub's 2 KB serial receive ring (`SHELFHW_HOST_RX_RING 16u`): XRAM 6999 → 4961 B | `shelfhw.c`, label `shelf_config.h` | none yet, see below |
 
@@ -22,15 +22,15 @@ Not changed:
   libmf already sets those PCON bits itself. We don't write PCON from a running path.
 - P3, P5, P6, P9, P11, P13 and P14 are still open. P1c is the subject of build C below.
 
-To read a tag's log again: `build-all.py --targets axsem/label --define SHELF_LOG_MUTE=0 --out Release/debug-log`.
+To read a tag's log again: `build-all.py --targets jupiter/europa --define SHELF_LOG_MUTE=0 --out Release/debug-log`.
 
 Builds (see `ShelfKit-Firmware/build-log.md`):
 
 | Build | File | What |
 |---|---|---|
-| 1.1.0-56 | `Release/shelfkit-axsem-latest.hex` (+ hub, bootloader, full) | **A**: the new default |
-| 1.1.0-57 | `Release/compare-56/B-short-preamble/shelfkit-axsem-B-short-preamble.hex` | **B**: A + 64-bit transmit preamble |
-| 1.1.0-58 | `Release/compare-56/C-rail-off/shelfkit-axsem-C-rail-off.hex` | **C**: A + switched rail off between uses, no NFC tap |
+| 1.1.0-56 | `Release/shelfkit-europa-latest.hex` (+ hub, bootloader, full) | **A**: the new default |
+| 1.1.0-57 | `Release/compare-56/B-short-preamble/shelfkit-europa-B-short-preamble.hex` | **B**: A + 64-bit transmit preamble |
+| 1.1.0-58 | `Release/compare-56/C-rail-off/shelfkit-europa-C-rail-off.hex` | **C**: A + switched rail off between uses, no NFC tap |
 
 Flash the tags with the **app-only** hex over serial (`tooling/axsem-flasher.py -p COMx`, or the
 server's Flash page, serial bootloader). The hub doesn't need a reflash for any of the three: the
@@ -74,7 +74,7 @@ before the rail goes off, every signal into those chips is driven **low**:
 - BUSY and MISO become inputs without pull-ups.
 
 Left high, those signals back-power the chips (C7EC drew milliamps that way on 1.1.0-50).
-`pwr_on()` deselects all chips the moment the rail comes back (`axsem/label/src/pwr.c`).
+`pwr_on()` deselects all chips the moment the rail comes back (`jupiter/europa/src/pwr.c`).
 
 What it measures: the held-rail floor of A (flash in deep power-down + panel deep sleep +
 NFC chip + the current through PA5's pull-up) against nothing. The audit puts P1c alone at

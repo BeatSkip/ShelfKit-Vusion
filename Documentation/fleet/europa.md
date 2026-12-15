@@ -10,15 +10,15 @@
 | **Radio** | AX5043, 868/869 MHz FSK, 100 kchip/s, 25 kHz deviation; radio profiles 0-6 ([radio-profiles.md](../radio-profiles.md)) |
 | **Panel** | Good Display GDEW026Z39: 296×152, black/white/red, IL0373, SPI, OTP waveform; driven rotated (152 × 296) as two 5,624-byte planes |
 | **Power** | 1× CR2450 |
-| **Firmware** | `ShelfKit-Firmware/axsem/label` (build-all `axsem`, alias `europa`) + `axsem/bootloader` (`bootloader`) |
-| **Release file** | `shelfkit-axsem-full-latest.hex` (bootloader + application, first flash); `shelfkit-axsem-latest.hex` (application only: serial bootloader or OTA) |
+| **Firmware** | `ShelfKit-Firmware/jupiter/europa` (build-all `europa`) + `platform/ax8052/bootloader` (`bootloader`) |
+| **Release file** | `shelfkit-europa-full-latest.hex` (bootloader + application, first flash); `shelfkit-europa-latest.hex` (application only: serial bootloader or OTA) |
 | **Flash with** | A blank board: the AXSDB debugger with the full image. After that: `axsem-flasher.py` over the serial bootloader (38400 8N1, BOOT pin on the adapter's DTR), or OTA from the server. Never send the full image through the serial bootloader. |
 | **Talks to** | Galileo; Voyager's CC1101 port listens on profiles 3/4 |
 | **Status** | **In service** (2026-12-14: 1.1.0-67/68, ~13–14 µA average, 300 s polls) |
 | **Units** | Europa-3DEA, Europa-E1D6, Europa-5F6C, Europa-55FD |
 | **Skill / deep docs** | `axsem-expert` skill; [signal-list.md](../signal-list.md) (pin map), [wireless-link.md](../wireless-link.md), [ota-update.md](../ota-update.md), [tag-identity.md](../tag-identity.md), [power-deepdive.md](../power-deepdive.md), [nfc-field-detect.md](../nfc-field-detect.md) |
 
-The Galileo hub is the same board running `axsem/hub`.
+The Galileo hub is the same board running `probes/galileo`.
 
 ## Hardware
 

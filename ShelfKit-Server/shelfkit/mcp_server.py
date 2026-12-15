@@ -348,7 +348,7 @@ def tool_tag_action(args: dict) -> dict:
     elif action == "ota":
         path = str(args.get("path") or "").strip()
         if not path:
-            raise ValueError("path is required for action='ota' (e.g. 'Release/shelfkit-axsem-latest.hex')")
+            raise ValueError("path is required for action='ota' (e.g. 'Release/shelfkit-europa-latest.hex')")
         _check_axsem_hex(path, ("app",), "OTA firmware update")
         code, resp = _http("POST", f"/api/tags/{hex_id}/flash", {"path": path})
     elif action == "nfc":
@@ -368,7 +368,7 @@ def tool_tag_action(args: dict) -> dict:
 def tool_flash_serial(args: dict) -> dict:
     path = str(args.get("path") or "").strip()
     if not path:
-        raise ValueError("path is required (e.g. 'Release/shelfkit-axsem-hub-latest.hex')")
+        raise ValueError("path is required (e.g. 'Release/shelfkit-galileo-latest.hex')")
     # Serial bootloader only: allow app or hub images; never full/bootloader/non-Axsem images
     # and never expose debugger --eraseall through MCP.
     kind = _check_axsem_hex(path, ("app", "hub"), "serial bootloader flash")
@@ -599,7 +599,7 @@ TOOLS: list[dict[str, Any]] = [
                 "mode": {"type": "string", "enum": ["hold", "off"], "description": "For action='rail'."},
                 "seconds": {"type": "integer", "description": "For action='interval'."},
                 "profile": {"type": "integer", "description": "For action='radio' (0..6)."},
-                "path": {"type": "string", "description": "For action='ota', app-only tag image e.g. 'Release/shelfkit-axsem-latest.hex'."},
+                "path": {"type": "string", "description": "For action='ota', app-only tag image e.g. 'Release/shelfkit-europa-latest.hex'."},
                 "reason": {"type": "string", "enum": ["battery", "firmware", "other"], "description": "For action='archive_power'."},
                 "note": {"type": "string", "description": "Optional note for action='service' or 'archive_power'."},
                 "alias": {"type": "string", "description": "Optional alias override for action='service'."},
@@ -616,7 +616,7 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "Path to app-only or hub .hex (e.g. 'Release/shelfkit-axsem-hub-latest.hex')."},
+                "path": {"type": "string", "description": "Path to app-only or hub .hex (e.g. 'Release/shelfkit-galileo-latest.hex')."},
                 "port": {"type": "string", "description": "Serial port (e.g. 'COM4')."},
                 "pane": {"type": "string", "description": "Optional pane key/name instead of port."},
                 "wait": {"type": "boolean", "description": "Wait for flashing to finish (default true)."},
