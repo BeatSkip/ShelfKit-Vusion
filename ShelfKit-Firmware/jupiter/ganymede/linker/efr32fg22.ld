@@ -1,10 +1,10 @@
-/* EFR32FG22C121F256 (V300 7.4"): 256 KB flash at 0x00000000, 32 KB RAM at 0x20000000.
- * Other FG22 parts: change the two LENGTHs (and flash_size / ram_size in gcc-project.json).
- * With the Gecko bootloader in front, ORIGIN of FLASH moves up (0x6000 is its usual size). */
+/* EFR32FG22C121F256 (V300 7.4" Ganymede) application linked behind the 16 KB
+ * ShelfKit OTA bootloader (platform/efr32xg22/bootloader at 0x00000000..0x00003FFF).
+ * Application occupies 0x00004000..0x0003FFFF (240 KB, 30 x 8 KB flash pages). */
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 256K
+    FLASH (rx)  : ORIGIN = 0x00004000, LENGTH = 240K
     RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 32K
 }
 
@@ -15,7 +15,7 @@ SECTIONS
     .text :
     {
         KEEP(*(.vectors))
-        KEEP(*(.fwinfo))            /* the SKFW version marker: never collected */
+        KEEP(*(.fwinfo))            /* SKFW + SKBD markers: never garbage-collected */
         *(.text*)
         *(.rodata*)
         . = ALIGN(4);

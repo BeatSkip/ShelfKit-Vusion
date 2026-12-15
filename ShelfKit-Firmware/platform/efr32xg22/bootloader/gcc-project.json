@@ -1,0 +1,30 @@
+{
+  "name": "ganymede-boot",
+  "chip": "EFR32FG22C121F256GM40",
+  "flash_size": 16384,
+  "ram_size": 32768,
+  "sources": [
+    "src"
+  ],
+  "includes": [
+    "../../../jupiter/ganymede/include",
+    "../../../common/shelflink/inc",
+    "../ota"
+  ],
+  "defines": [
+    "EFR32FG22C121F256GM40",
+    "SHELF_BOARD_ID=SHELF_BOARD_GANYMEDE"
+  ],
+  "cflags": [
+    "-mcpu=cortex-m33", "-mthumb",
+    "-Os", "-g", "-std=c11", "-Wall", "-Wextra",
+    "-ffunction-sections", "-fdata-sections"
+  ],
+  "ldflags": [
+    "-nostartfiles", "--specs=nano.specs", "--specs=nosys.specs", "-Wl,--gc-sections"
+  ],
+  "linker_script": "linker/efr32fg22_boot.ld",
+  "build": {
+    "output_name": "bootloader"
+  }
+}

@@ -80,7 +80,7 @@ FLASH_POLL_GRACE_S = 3.0
 ID_CONFIRM_S = 6.0
 # A flash read-back page: the tag streams it in ~26-byte frames
 DUMP_PAGE_TIMEOUT_S = 12.0
-DUMP_MAX = 0x10000
+DUMP_MAX = 0x10000          # the default read-back window; Ganymede's W25Q80: flashdump.flash_size
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Tag ids below this are reserved (0 and 1, the latter being the hub).
 FIRST_TAG_ID = 0x0100
@@ -107,6 +107,8 @@ VDD_SETTLE_PUSH_S = 600     # ... and this soon after a transfer
 VDD_MEDIAN_N = 7            # settled readings the shown level is the median of
 # seconds since the tag's boot, as the hub prints it: up=2760s (16 bits: wraps after 18 h)
 RE_POLL_BOARD = re.compile(r"\bboard=([0-9a-fA-F]{2})\b")   # shelfboard.h id, 1.1.0-69
+# the hub's receive level of the poll ("hubrssi=" is the tag's view of the hub: not this)
+RE_POLL_RSSI = re.compile(r"\brssi=(-?\d+)\b")
 RE_POLL_UP = re.compile(r"\bup=(\d+)s\b")
 # the tag's last panel refresh since boot (1.1.0-51+, tap polls): img=<result>/<0.1 s>,
 # result 1 = done, 0 = the panel never reacted, 2 = still busy when the wait ran out
@@ -452,7 +454,7 @@ class App:
             try:
                 if key and self.store.bitmap_png(key) is not None:
                     continue
-                rendered = preview.render(label, "stretch", "threshold")
+                rendered = preview.render(label, "stretch", "threshold", self._display_of(addr))
                 self.store.put_bitmap(rendered, name=name)
                 self.store.record_push(f"{addr:04X}", name, rendered.key, at=at)
             except Exception:  # noqa: BLE001 - a thumbnail is not worth a failed start
@@ -921,6 +923,11 @@ class App:
                     if meta.get("board") != board_id:
                         board_store = (f"{addr:04X}", board_id)
                     meta["board"] = board_id
+                rssi = RE_POLL_RSSI.search(text)
+                if rssi:
+                    meta = self.tag_meta.setdefault(addr, {"alias": None, "notes": None,
+                                                           "row": None, "col": None})
+                    meta["rssi"] = int(rssi.group(1))
                 vdd = RE_POLL_VDD.search(text)
                 if vdd:
                     vraw = int(vdd.group(1), 16)
@@ -1988,7 +1995,11 @@ class App:
         except OSError:
             files = []
         from .flasher import axsem_image
-        for path in [f for f in files if axsem_image(f.name)][:12]:
+        # AX8052 images, and Ganymede's (EFR32FG22, 24-bit OTA): the serial flasher leaves
+        # those to Simplicity Commander, but the radio can carry them
+        ota = [f for f in files
+               if axsem_image(f.name) or f.name.lower().startswith("shelfkit-ganymede")]
+        for path in ota[:12]:
             try:
                 stat = path.stat()
             except OSError:
@@ -2047,14 +2058,20 @@ class App:
             name="flash-firmware",
             daemon=True,
         ).start()
-        return {"ok": True, "frames": 2 + (len(image) + firmware.SM_FW_CHUNK - 1) // firmware.SM_FW_CHUNK,
-                "entry": f"{entry:04X}", "bytes": len(image)}
+        return {"ok": True, "frames": sum(1 for _ in firmware.frames(image)),
+                "entry": f"{entry:04X}", "bytes": len(image),
+                "transfer": "24-bit" if firmware.is_24bit(image) else "16-bit"}
 
     def _flash_worker(self, key: str, addr: int, image: bytes, name: str, cancel) -> None:
         from . import firmware
 
         chunk = firmware.SM_FW_CHUNK_BIG if self._big(addr) else firmware.SM_FW_CHUNK
-        total = 2 + (len(image) + chunk - 1) // chunk
+        # a Ganymede image goes as BEGIN24/CHUNK24 (27-byte chunks on a 31-byte link)
+        payloads = list(firmware.frames(image, chunk))
+        total = len(payloads)
+        # BEGIN erases the whole update area first: Ganymede's W25Q80 takes ~45 ms a 4 KB
+        # sector, ~0.7 s for 60 KB and ~2.7 s for the full 240 KB window
+        settle = max(FLASH_ERASE_SETTLE_S, firmware.erase_s(image) + 0.2)
         ok = False
         try:
             if not self._ping_hub(key, cancel):
@@ -2073,7 +2090,6 @@ class App:
             self.note(key, f"# firmware {name}: {len(image)} B, {total} frames -> {addr:04X}"
                       + (f", {step} per command" if step > 1 else ""))
             started = time.time()
-            payloads = list(firmware.frames(image, chunk))
             index = 0
             while index < len(payloads):
                 group = payloads[index:index + (1 if index == 0 else step)]
@@ -2109,7 +2125,7 @@ class App:
                 if before == 0:
                     # BEGIN makes the tag erase its flash: give it room before
                     # the first chunk, else that frame just needs a retry
-                    cancel.wait(FLASH_ERASE_SETTLE_S)
+                    cancel.wait(settle)
                 elif index // 100 != before // 100:
                     self.note(key, f"# frame {index}/{total}")
             ok = True
@@ -2160,6 +2176,9 @@ class App:
             image, _entry = firmware.check_image(Path(path))
         except firmware.ImageError as exc:
             return {"ok": False, "error": str(exc)}
+        if firmware.is_24bit(image):
+            return {"ok": False, "error": "multicast carries 16-bit (Europa) updates only: "
+                                          "update Ganymede tags one at a time"}
         caps = self.hub_capabilities(probe=True)
         if not caps.get("mc"):
             return {"ok": False, "error": "the hub firmware cannot multicast (needs 1.1.0-63)"}
@@ -2478,7 +2497,10 @@ class App:
         """
         from . import flashdump
 
-        if length <= 0 or length > DUMP_MAX or start < 0 or start + length > DUMP_MAX:
+        with self.lock:
+            board = (self.tag_meta.get(addr) or {}).get("board")
+        limit = flashdump.flash_size(board, DUMP_MAX)
+        if length <= 0 or length > limit or start < 0 or start + length > limit:
             return {"ok": False, "error": f"range 0x{start:X}+{length} is outside the flash"}
         key = self.hub_key()
         pane = self.panes.get(key)
@@ -2615,11 +2637,12 @@ class App:
             used_note = note if note is not None else meta.get("notes")
             now = time.time()
             fw, vdd = self._fw_of(addr, now), self._vdd_of(addr, now)
+            label = self._service_label_args(addr)
         used_note = (used_note or "").strip()
 
         path = REPO_ROOT / "ShelfKit-Server" / "data" / "service" / f"service-{addr:04X}.png"
         try:
-            service_image.write(path, addr, used_alias, used_note, fw=fw, battery=vdd)
+            service_image.write(path, addr, used_alias, used_note, fw=fw, battery=vdd, **label)
         except Exception as exc:  # noqa: BLE001 - Pillow or font trouble
             return {"ok": False, "error": f"cannot draw the label: {exc}"}
 
@@ -3046,6 +3069,27 @@ class App:
         host = urlparse(base).hostname if base else None
         return base, host in (None, "localhost", "::1") or str(host).startswith("127.")
 
+    def _service_label_args(self, addr: int) -> dict:
+        """What service_image.write() needs to draw this tag's label for its own panel:
+        the display preset (Ganymede's 800x480 BWRY, Europa's 152x296 BWR, ...), the
+        board id the planet-and-moon emblem is picked by, its poll interval and the
+        last poll's RSSI. The label is drawn at panel size and pushed with
+        fit=stretch, dither=threshold, so it reaches the glass pixel for pixel."""
+        with self.lock:
+            meta = self.tag_meta.get(addr) or {}
+            board, poll_s, rssi = meta.get("board"), meta.get("poll_s"), meta.get("rssi")
+        return {"display": self._display_of(addr), "board_id": board,
+                "poll_s": poll_s, "rssi": rssi}
+
+    def _display_of(self, addr: int) -> str:
+        """The display preset id of a tag, from the board id it reported (shelfboard.h):
+        Ganymede (0x13) is the 7.4" BWRY, everything else - and a tag that has not
+        reported a board yet - the default 2.6" BWR."""
+        from . import displays
+        with self.lock:
+            board = (self.tag_meta.get(addr) or {}).get("board")
+        return displays.preset_for_board(board).id
+
     def ink_tag_info(self, hex_id: str) -> dict:
         """What an app may know about a tag: alias, notes, battery volts, display."""
         try:
@@ -3055,9 +3099,12 @@ class App:
         with self.lock:
             meta = dict(self.tag_meta.get(addr) or {})
             vdd = self._vdd_of(addr, time.time())
+        from . import displays
         return {"alias": meta.get("alias"), "notes": meta.get("notes"),
                 "battery": vdd["volts"] if vdd else None,
-                "display": None}     # every tag is the default preset until tags report theirs
+                # from the board id the tag reports; None (default preset) until it has
+                "display": (displays.preset_for_board(meta["board"]).id
+                            if meta.get("board") is not None else None)}
 
     # ── the image push ─────────────────────────────────────────────────────
     def _wait_line(self, key: str, pattern, start: int, timeout: float):
@@ -3111,7 +3158,8 @@ class App:
 
     # ── several transfers at once ─────────────────────────────────────────
     # Most of a compressed label's transfer is waiting: ~2 s after BEGIN while the tag resets
-    # its panel, and ~0.5-1.5 s after each ZEND while it decodes a plane. The hub's radio is
+    # its panel, and ~0.5-2.5 s after each ZEND while it decodes a plane (Europa; Ganymede only
+    # checks its file at ZEND and decodes at END: 0.5 s, hubhost.decode_settle). The hub's radio is
     # idle all that time. So the image worker runs a small scheduler: a tag that polls while
     # another transfer is waiting gets its own BEGIN at once, and each session sends its next
     # batch as soon as its own wait is over (Documentation/parallel-push-investigation.md,
@@ -3453,7 +3501,7 @@ class App:
     # moment would usually be lost. Everything outbound is therefore queued and
     # delivered when its tag next announces itself.
 
-    def _stage(self, path, fit, dither):
+    def _stage(self, path, fit, dither, display=None):
         """Render an image into DATA frames now, so the transfer can start the
         instant a tag polls.
 
@@ -3465,8 +3513,9 @@ class App:
         """
         from . import preview
 
-        rendered = preview.render(Path(path), fit, dither)
-        return list(hubhost.image_messages(rendered.bw, rendered.red)), rendered
+        rendered = preview.render(Path(path), fit, dither, display)
+        return (list(hubhost.image_messages(rendered.bw, rendered.red,
+                                            compress=rendered.compress)), rendered)
 
     def enqueue(self, kind: str, addr: int, label: str, **params) -> dict:
         with self.lock:
@@ -3485,13 +3534,15 @@ class App:
                             (params.get("note") if params.get("note") is not None
                              else meta.get("notes") or "").strip(),
                             fw=self._fw_of(addr, now), battery=self._vdd_of(addr, now),
+                            **self._service_label_args(addr),
                         )
                         params["path"] = str(label_path)
                         fit, dither = "stretch", "threshold"
                     else:
                         fit = params.get("fit") or self.fit
                         dither = params.get("dither") or self.dither
-                    frames, rendered = self._stage(params.get("path"), fit, dither)
+                    frames, rendered = self._stage(params.get("path"), fit, dither,
+                                                   self._display_of(addr))
                     params["staged"] = (frames, rendered.key)
                     if self.store is not None:
                         # The sender only gets the key and the frames, so keep the frame
@@ -3990,7 +4041,7 @@ class App:
                 self.note(key, f"# {path.name}: pre-rendered, {len(frames)} frames")
             else:
                 try:
-                    rendered = preview.render(path, fit, dither)
+                    rendered = preview.render(path, fit, dither, self._display_of(addr))
                 except Exception as exc:  # noqa: BLE001
                     self.note(key, f"# cannot render {path.name}: {exc}")
                     return
@@ -4000,7 +4051,8 @@ class App:
                     f"{f', rotation {rendered.angle} deg' if rendered.angle else ''}"
                     f" -> {rendered.fitted[0]}x{rendered.fitted[1]}, {fit}, {dither}",
                 )
-                frames = list(hubhost.image_messages(rendered.bw, rendered.red))
+                frames = list(hubhost.image_messages(rendered.bw, rendered.red,
+                                                     compress=rendered.compress))
                 render_key = rendered.key
 
             if not self._ping_hub(key, cancel):

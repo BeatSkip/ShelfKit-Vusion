@@ -21,6 +21,14 @@ SM_OP_FLASH_DUMP = 9
 SM_OP_FLASH_DATA = 10
 PAGE = 4096                 # SM_DUMP_MAX: one request is at most a page
 DEFAULT_RANGE = (0x0000, 0x3000)   # OTA header + identity + reserved sector
+FLASH_DEFAULT = 0x10000             # what a read-back may cover on a tag of unknown size
+#: board id (shelfboard.h) -> bytes of SPI flash a read-back may cover
+FLASH_SIZES = {0x13: 0x100000}      # Ganymede: W25Q80, 1 MB (24-bit addresses)
+
+
+def flash_size(board: int | None, default: int = FLASH_DEFAULT) -> int:
+    """How far a read-back of a tag that reported `board` may reach."""
+    return FLASH_SIZES.get(board, default) if board is not None else default
 
 #: "DATA src=0102 seq=1a rssi=-30 flash=<addr3><n><bytes>"
 RE_FLASH = re.compile(r"DATA src=([0-9a-fA-F]{4})\b.*\bflash=([0-9a-fA-F]+)")

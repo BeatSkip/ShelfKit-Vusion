@@ -101,10 +101,12 @@ TARGETS = {"europa": "jupiter/europa", "io": "jupiter/io", "io-probe": "jupiter/
            "ganymede": "jupiter/ganymede", "saturn": "saturn/zbs243",
            "galileo": "probes/galileo", "juno": "probes/juno", "voyager": "probes/voyager",
            "mariner": "probes/mariner", "hubble": "telescopes/hubble",
-           "bootloader": "platform/ax8052/bootloader"}
+           "bootloader": "platform/ax8052/bootloader",
+           "ganymede-boot": "platform/efr32xg22/bootloader"}
 # folder -> release file name: shelfkit-<fleet name>
 RELEASE = {folder: f"shelfkit-{name}" for name, folder in TARGETS.items()}
 RELEASE["platform/ax8052/bootloader"] = "shelfkit-ax8052-bootloader"
+RELEASE["platform/efr32xg22/bootloader"] = "shelfkit-efr32xg22-bootloader"
 # the target names before the fleet layout (2026-12-15), and before 2026-11-20
 OLD_NAMES = {"axsem": "europa", "texas": "io", "g1probe": "io-probe", "silabs": "ganymede",
              "solum": "saturn", "axsem-hub": "galileo", "texas-hub-cc2531": "juno",
@@ -116,6 +118,10 @@ GROUPS = {"all": ["europa", "galileo", "bootloader"], "every": list(TARGETS)}
 AXSEM_TAG = TARGETS["europa"]
 AXSEM_HUB = TARGETS["galileo"]
 AXSEM_BOOT = TARGETS["bootloader"]
+EFR32_TAG = TARGETS["ganymede"]
+EFR32_BOOT = TARGETS["ganymede-boot"]
+EFR32_APP_BASE = 0x4000
+EFR32_FLASH_END = 0x40000
 ARM_DIRS = [Path(r"C:\Program Files (x86)\Arm GNU Toolchain arm-none-eabi"),
             Path(r"C:\Program Files\Arm GNU Toolchain arm-none-eabi"),
             Path(r"C:\SiliconLabs\SimplicityStudio\v5\developer\toolchains\gnu_arm")]
@@ -230,6 +236,7 @@ def collect(root: Path, project: dict) -> tuple[list[Path], list[str], list[Path
         path = (root / entry).resolve()
         if path.is_dir():
             libraries.extend(sorted(path.glob("*.lib")))
+            libraries.extend(sorted(path.glob("*.a")))
         elif path.is_file():
             libraries.append(path)
 
@@ -365,8 +372,8 @@ def verify_stamp(rows: list[dict], version: dict) -> bool:
     wanted = (version["major"], version["minor"], version["patch"], version["build"])
     good = True
     for row in rows:
-        if row["target"] == AXSEM_BOOT:
-            continue                    # it has no version of its own
+        if row["target"] in (AXSEM_BOOT, EFR32_BOOT):
+            continue                    # bootloaders have no SKFW/SKBD version of their own
         cells = read_hex(row["hex"])
         found = find_marker(cells)
         if found != wanted:
@@ -519,7 +526,7 @@ def build_arm_target(folder: str, out_dir: Path, version: str | None,
     and includes the same way sdcc-project.json does."""
     root = FIRMWARE / folder
     project = json.loads((root / "gcc-project.json").read_text(encoding="utf-8"))
-    sources, includes, _libs = collect(root, project)
+    sources, includes, libs = collect(root, project)
     build = project.get("build") or {}
     name = build.get("output_name") or "firmware"
     cflags = [str(f) for f in project.get("cflags") or []]
@@ -541,7 +548,7 @@ def build_arm_target(folder: str, out_dir: Path, version: str | None,
         elf = work / f"{name}.elf"
         map_tmp = work / f"{name}.map"
         run([gcc, *cflags, *[str(f) for f in project.get("ldflags") or []], f"-T{script}",
-             f"-Wl,-Map={map_tmp}", *map(str, objects), "-o", str(elf)], "link")
+             f"-Wl,-Map={map_tmp}", *map(str, objects), *map(str, libs), "-o", str(elf)], "link")
         hex_file = out_dir / f"{build_stem(slug(folder), version)}.hex"
         if hex_file.exists():
             hex_file.unlink()
@@ -682,18 +689,53 @@ def hex_runs(addresses: list[int]) -> list[tuple[int, int]]:
 
 
 def write_hex(cells: dict[int, int], record: int = 16) -> str:
-    """{address: byte} -> Intel HEX, ascending, one record per 16-byte slice of a run."""
+    """{address: byte} -> Intel HEX, ascending, one record per 16-byte slice of a run.
+    Emits Extended Linear Address (type 04) records whenever the upper 16 bits change."""
     out = []
+    cur_hi = 0
     for start, end in hex_runs(sorted(cells)):
         addr = start
         while addr <= end:
-            n = min(record, end - addr + 1)
+            hi = addr >> 16
+            if hi != cur_hi:
+                ela = bytes([0x02, 0x00, 0x00, 0x04, (hi >> 8) & 0xFF, hi & 0xFF])
+                out.append(":" + (ela + bytes([(-sum(ela)) & 0xFF])).hex().upper())
+                cur_hi = hi
+            # Never cross a 64 KB boundary within a single data record
+            max_in_seg = ((hi + 1) << 16) - addr
+            n = min(record, end - addr + 1, max_in_seg)
             data = bytes(cells[a] for a in range(addr, addr + n))
             body = bytes([n, (addr >> 8) & 0xFF, addr & 0xFF, 0x00]) + data
             out.append(":" + (body + bytes([(-sum(body)) & 0xFF])).hex().upper())
             addr += n
     out.append(":00000001FF")
     return "\n".join(out) + "\n"
+
+
+def bundle_efr32(tag_hex: Path, boot_hex: Path, out_dir: Path, version: str | None) -> Path:
+    """Merge the 16 KB EFR32FG22 bootloader (0x0000..0x3FFF) and Ganymede app (0x4000+)."""
+    boot = read_hex(boot_hex)
+    app = read_hex(tag_hex)
+    if not boot or not app:
+        raise SystemExit("empty EFR32 bootloader or app hex")
+    if max(boot) >= EFR32_APP_BASE:
+        raise SystemExit(f"{boot_hex}: bootloader runs past 0x{EFR32_APP_BASE:04X}")
+    if min(app) < EFR32_APP_BASE or max(app) >= EFR32_FLASH_END:
+        raise SystemExit(f"{tag_hex}: app must lie inside 0x{EFR32_APP_BASE:04X}..0x{EFR32_FLASH_END - 1:05X}")
+    sp = sum(app.get(EFR32_APP_BASE + i, 0) << (8 * i) for i in range(4))
+    reset = sum(app.get(EFR32_APP_BASE + 4 + i, 0) << (8 * i) for i in range(4))
+    if not (0x20000000 <= sp <= 0x20008000 and EFR32_APP_BASE <= reset < EFR32_FLASH_END and (reset & 1)):
+        raise SystemExit(f"{tag_hex}: invalid Cortex-M vectors at 0x{EFR32_APP_BASE:04X} (SP=0x{sp:08X} RST=0x{reset:08X})")
+    merged = dict(boot)
+    merged.update(app)
+    name = build_stem(f"{slug(EFR32_TAG)}-full", version)
+    target = out_dir / f"{name}.hex"
+    target.write_text(write_hex(merged), encoding="utf-8")
+    print(f"\n=== one HEX for Ganymede bootloader + app ===")
+    print(f"  {display(target)}")
+    print(f"  bootloader 0x0000..0x{max(boot):04X}  ({len(boot)} bytes)")
+    print(f"  application 0x{min(app):04X}..0x{max(app):05X}  ({len(app)} bytes, SP=0x{sp:08X} RST=0x{reset:08X})")
+    return target
 
 
 def bundle(tag_hex: Path, boot_hex: Path, out_dir: Path, version: str | None) -> Path:
@@ -828,6 +870,8 @@ def main(argv: list[str] | None = None) -> int:
     stale = [path for folder in chosen for path in stale_files(out_dir, folder)]
     if AXSEM_TAG in chosen and AXSEM_BOOT in chosen:
         stale += stale_files(out_dir, f"{slug(AXSEM_TAG)}-full")
+    if EFR32_TAG in chosen and EFR32_BOOT in chosen:
+        stale += stale_files(out_dir, f"{slug(EFR32_TAG)}-full")
     for path in stale:
         path.unlink()
 
@@ -853,6 +897,13 @@ def main(argv: list[str] | None = None) -> int:
                               out_dir, args.version)
         except SystemExit as exc:
             print(f"\n!!! could not bundle: {exc}")
+    if not args.no_bundle and EFR32_TAG in chosen and EFR32_BOOT in chosen:
+        by_target = {row["target"]: row["hex"] for row in results}
+        try:
+            bundle_efr32(by_target[EFR32_TAG], by_target[EFR32_BOOT],
+                         out_dir, args.version)
+        except SystemExit as exc:
+            print(f"\n!!! could not bundle Ganymede: {exc}")
 
     # The tag image has to fit the OTA window (shelfota.h OTA_MAX_IMAGE), or the fleet can
     # only be updated over the wire. Checked on every build: the margin is printed, and an

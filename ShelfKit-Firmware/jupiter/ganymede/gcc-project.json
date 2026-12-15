@@ -1,7 +1,7 @@
 {
   "name": "ganymede",
   "chip": "EFR32FG22C121F256GM40",
-  "flash_size": 262144,
+  "flash_size": 245760,
   "ram_size": 32768,
   "sources": [
     "src",
@@ -10,7 +10,12 @@
   "includes": [
     "include",
     "../../common/shelflink",
-    "../../common/shelflink/inc"
+    "../../common/shelflink/inc",
+    "../../platform/efr32xg22/rail/inc",
+    "../../platform/efr32xg22/ota"
+  ],
+  "libraries": [
+    "../../platform/efr32xg22/rail/lib/librail_efr32xg22_gcc_release.a"
   ],
   "defines": [
     "EFR32FG22C121F256GM40",

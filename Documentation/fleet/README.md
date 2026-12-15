@@ -27,7 +27,7 @@ Planets with no tags yet are reserved, so new brands land in a predictable place
 |---|---|---|---|---|---|---|---|---|
 | [**Europa**](europa.md) (Jupiter) | SES-imagotag Vusion 2.6" BWR (UU340) | AX8052F143 (8051 + AX5043) | 868 MHz FSK, ShelfLink | `jupiter/europa` (`europa`) + `platform/ax8052/bootloader` | `shelfkit-europa-full-*.hex` (first flash), `shelfkit-europa-*.hex` (OTA) | AXSDB debugger (blank board), serial bootloader, OTA | Galileo | **In service:** Europa-3DEA, -E1D6, -5F6C, -55FD |
 | [**Io**](io.md) (Jupiter) | SES-imagotag G1 4.4" BWR (RFRTx006H) | CC2510F32 + LPC1114 display co-processor | 2.4 GHz 250 kBaud MSK, ch 125 | `jupiter/io` (`io`); pin finder `jupiter/io-probe` (`io-probe`) | `shelfkit-io-*.hex`, `shelfkit-io-probe-*.hex` | CC Debugger + SmartRF Flash Programmer | Voyager (CC2500) | One unit erased, running g1probe; pins unverified; label not yet run |
-| [**Ganymede**](ganymede.md) (Jupiter) | SES-imagotag V300 7.4" BWRY (GU140, RFRTx026D) | EFR32FG22C121 (Cortex-M33) | IEEE 802.15.4, ch 25, PAN 0x535A | `jupiter/ganymede` (`ganymede`) | `shelfkit-ganymede-*.hex` | SWD (unlock = mass erase first) | Juno | Skeleton firmware; none flashed; no working SWD probe yet |
+| [**Ganymede**](ganymede.md) (Jupiter) | SES-imagotag V300 7.4" BWRY (GU140, RFRTx026D) | EFR32FG22C121 (Cortex-M33) | IEEE 802.15.4, ch 25, PAN 0x535A | `jupiter/ganymede` (`ganymede`) + `platform/efr32xg22/bootloader` (`ganymede-boot`) | `shelfkit-ganymede-full-*.hex` (first flash), `shelfkit-ganymede-*.hex` (OTA) | SWD (Pico debugprobe + pyOCD; unlock = mass erase first), OTA | Juno | 1 unit working: radio, compressed images, EM2 sleep and OTA verified |
 | *Callisto* (Jupiter) | free: the next SES-imagotag model | | | | | | | |
 | [**Saturn**](saturn.md) (moons not assigned yet) | SoluM ZBS243 labels | ZBS243 (8051 + 802.15.4) | IEEE 802.15.4 | `saturn/zbs243` (`saturn`) | `shelfkit-saturn-*.hex` | to be decided | Juno | Skeleton; no model chosen |
 
@@ -36,7 +36,7 @@ Planets with no tags yet are reserved, so new brands land in a predictable place
 | Name | Hardware | Radio(s) | Serves | Firmware (`build-all` target) | Release file | Flashed with | Status |
 |---|---|---|---|---|---|---|---|
 | [**Galileo**](galileo.md) | A Europa board running hub firmware | AX5043, 868 MHz | Europa | `probes/galileo` (`galileo`) | `shelfkit-galileo-*.hex` | serial bootloader (server: Flash) | **In service** on COM4, 460800 baud |
-| [**Juno**](juno.md) -1 / -2 | CC2531 USB stick | CC2531, 802.15.4 | Ganymede, later Saturn | `probes/juno` (`juno`) | `shelfkit-juno-*.hex` | CC Debugger + SmartRF Flash Programmer | Built, not flashed |
+| [**Juno**](juno.md) -1 / -2 | CC2531 USB stick | CC2531, 802.15.4 | Ganymede, later Saturn | `probes/juno` (`juno`) | `shelfkit-juno-*.hex` | CC Debugger + SmartRF Flash Programmer | Juno-1 in use with Ganymede (fw 1.1.0-56) |
 | [**Voyager**](voyager.md) | RP2350 (Pico 2) + CC2500 + CC1101 modules | CC2500 2.4 GHz, CC1101 868 MHz | Io (hub), Europa (listens only) | `probes/voyager` (`voyager`) | `shelfkit-voyager-*.uf2` | BOOTSEL drive, or open a port at 1200 baud | Built, not run |
 | [**Hubble**](hubble.md) | CH552T + INA219 power meter | none | measures any board | `telescopes/hubble` (`hubble`) | `shelfkit-hubble-*.hex` | WCH ROM bootloader (`wchisp`) | Built, not run |
 | **Mariner** | CC2510 USB adapter | CC2510, 2.4 GHz | Io | `probes/mariner` (`mariner`) | `shelfkit-mariner-*.hex` | CC Debugger | No hardware owned (the "CC2510 adapter" turned out to be a CC2531); Voyager does this job |
@@ -81,7 +81,8 @@ The ID is used in three places:
   matches the tag's. Tags that have not reported an ID run firmware older than 1.1.0-69, and
   only Europa images may go to them. Images without an ID are refused. `tooling/ota-send.py`
   checks against `--board` (default `11`). A Europa tag from 1.1.0-69 also checks for itself:
-  it installs nothing unless the received image holds its own ID (`fw wrong board`).
+  it installs nothing unless the received image holds its own ID (`fw wrong board`). Ganymede's
+  application and bootloader both make the same check.
   Serial and debugger flashing are not checked, so they still work for recovery and downgrades.
 
 ## Telling boards apart

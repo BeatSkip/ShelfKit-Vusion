@@ -1,12 +1,13 @@
 # ShelfKit
 
 **Supermarket shelf labels, repurposed into little e-paper screens you own.** ShelfKit turns
-SES-imagotag / Vusion 2.6" price tags (AX8052F143 radio MCU, 152×296 black/white/red panel, one
-CR2450 coin cell) into a fleet you drive from your own computer: custom firmware for the tags and a
-USB hub, and a local web app that pushes images and runs small apps on them.
+SES-imagotag / Vusion price tags — both **Europa** (2.6" 152×296 BWR, AX8052F143 868 MHz, CR2450)
+and **Ganymede** (7.4" 800×480 4-colour BWRY, EFR32FG22 2.4 GHz IEEE 802.15.4, 4× CR2450) — into a
+fleet you drive from your own computer: custom firmware for the tags and USB hubs (**Galileo** and
+**Juno**), and a local web app that pushes images and runs small apps on them.
 
 No vendor cloud, no gateway subscription, nothing phoning home. Everything is built from source with
-SDCC and Python's standard library.
+SDCC, Arm GNU Toolchain (`arm-none-eabi-gcc`), and Python's standard library.
 
 ![ShelfKit fleet view](Documentation/screenshots/fleet.png)
 
@@ -16,8 +17,10 @@ battery and the exact frame it is showing.*
 ## What it can do
 
 - **Push any image to any tag.** Pick a picture, choose fit and dither, see exactly what the glass
-  will show, and send it. The image goes out at the tag's next check-in, chain-code compressed when
-  that helps, so a typical label takes about 30 radio frames instead of 404.
+  will show, and send it. The image goes out at the tag's next check-in using multi-colour ECO
+  chain-code compression (supporting 2 to 8 colours), so a 2.6" BWR label takes ~30 radio frames
+  instead of 404, and an 800×480 4-colour BWRY label takes ~224 frames (~4.3 s over 802.15.4)
+  instead of 3,432 — automatically falling back to plain chunks for heavily dithered photos.
 - **Run apps on tags.** Small Python apps (*InkServices*) own a tag's screen: they draw it, update it
   on a timer and react when someone taps the tag with a phone. A pill tracker, weather with the moon
   phase, and a hello-world counter come with it.
@@ -30,9 +33,10 @@ battery and the exact frame it is showing.*
   tag and the phone page side by side. Describe a change and the agent (Claude, OpenAI, DeepSeek or
   Mistral, with your own key) proposes files you can diff, try on the virtual tag, then accept or
   reject. Every save keeps a checkpoint to go back to.
-- **Look after the fleet.** Over-the-air firmware updates, wireless ID assignment, flash read-back,
-  factory reset, service labels for finding a tag in hand, and per-tag battery history with a drain
-  estimate.
+- **Look after the fleet.** Over-the-air firmware updates (16-bit for AX8052, 24-bit with CRC-32
+  for >64 KB ARM boards), wireless ID assignment, flash read-back, factory reset, responsive
+  planet-and-moon service labels tailored to each panel size, and per-tag battery history with a
+  drain estimate.
 - **Sip power.** Between polls the radio, the MCU and the panel rail are all asleep. The check-in
   interval adapts (30 s while busy, 5 min idle, up to a day with no hub in range), so a lost tag can't
   drain itself.
@@ -156,9 +160,9 @@ address).
 
 | Area | State |
 |---|---|
-| Tag firmware | Adaptive polling with back-off, images (raw or ECO-compressed) straight to the panel, identity in SPI flash, OTA updates, NFC field wake, deep sleep between polls |
-| Hub firmware | Relays polls, images and batches, serial command channel at 115200, flash read-back relay, draws on its own panel |
-| OTA updates | **Working on hardware.** CRC-checked image in SPI flash, real chip reset, programmed by the bootloader ([design](Documentation/ota-update.md)) |
+| Tag firmware | **Europa (2.6" BWR)** and **Ganymede (7.4" BWRY)** working on hardware: adaptive polling with back-off, raw & multi-colour ECO images, persistent identity in SPI flash, wireless OTA, deep sleep (AX8052 sleep / EFR32FG22 EM2) |
+| Hub firmware | **Galileo** (AX8052, 868 MHz) and **Juno** (CC2531 USB stick, 2.4 GHz IEEE 802.15.4 ch 25) working on hardware: relays polls, images, batches and flash read-backs over the same serial command channel |
+| OTA updates | **Working on hardware for both Europa and Ganymede.** SPI-flash staging with CRC & `SKBD` board-ID verification, real chip reset, flashed by each board's bootloader ([design](Documentation/ota-update.md), [Ganymede bring-up](Documentation/ganymede-bringup.md)) |
 | Server | Fleet, Queue, Logs, Diagnostics, Apps, Develop, Flash, Hubs and Settings screens; a tag inspector reachable from anywhere |
 | InkServices | App SDK, per-app SQLite stores, timers, NFC-tap hooks, phone pages at `/tag/<ID>`, duplicate-push suppression; pill, weather and hello apps |
 | InkLayout | Layout language, renderer with overflow warnings, playground, model skill file, CLI (`python -m shelfkit.inklayout render`) |
@@ -171,20 +175,27 @@ address).
 
 ### 1. Firmware
 
-You need [SDCC](https://sdcc.sourceforge.net/) (verified with 3.6.0). Every target builds with
-one script (`--targets probes/galileo` and the like build just one):
+You need [SDCC](https://sdcc.sourceforge.net/) (verified with 3.6.0) for the 8051 boards, and the
+Arm GNU Toolchain (`arm-none-eabi-gcc`) for Ganymede. Every target builds with one script:
 
 ```
-python ShelfKit-Firmware/tooling/build-all.py
+python ShelfKit-Firmware/tooling/build-all.py                                # Europa + Galileo + AX8052 bootloader
+python ShelfKit-Firmware/tooling/build-all.py --targets ganymede,ganymede-boot  # Ganymede app + 16 KB EFR32FG22 bootloader
+python ShelfKit-Firmware/tooling/build-all.py --targets juno                 # Juno CC2531 802.15.4 USB hub
 ```
 
-This writes `Release/shelfkit-europa-latest.hex` (tag), `shelfkit-galileo-latest.hex`, `shelfkit-ax8052-bootloader-latest.hex` and
-`shelfkit-europa-full-latest.hex`. The last one is tag plus bootloader, for a tag's first flash. Flash with
-[axsem-flasher.py](ShelfKit-Firmware/tooling/axsem-flasher.py) or from the server's Flash screen.
-The tag application nearly fills its 43,006 B OTA window, so new firmware features have to earn
-their bytes. Details are in [tooling/README.md](ShelfKit-Firmware/tooling/README.md).
+For **Europa**, this writes `Release/shelfkit-europa-latest.hex` (app-only OTA), `shelfkit-galileo-latest.hex`,
+`shelfkit-ax8052-bootloader-latest.hex`, and `shelfkit-europa-full-latest.hex` (first flash via
+[axsem-flasher.py](ShelfKit-Firmware/tooling/axsem-flasher.py) or the server's Flash screen).
+For **Ganymede**, it writes `Release/shelfkit-ganymede-full-latest.hex` (bootloader + app for first
+SWD flash with pyOCD; see [ganymede-bringup.md](Documentation/ganymede-bringup.md)) and
+`Release/shelfkit-ganymede-latest.hex` (app-only at `0x4000`, for wireless 24-bit OTA).
+Details are in [tooling/README.md](ShelfKit-Firmware/tooling/README.md).
 
-Three more label families have buildable skeletons, not working firmware yet: [jupiter/io](ShelfKit-Firmware/jupiter/io/README.md) (TI CC2510, SDCC), [jupiter/ganymede](ShelfKit-Firmware/jupiter/ganymede/README.md) (EFR32FG22, Arm GCC) and [saturn/zbs243](ShelfKit-Firmware/saturn/zbs243/README.md) (Solum ZBS243, SDCC). Build them with `--targets texas,silabs,solum` (or `every`); all three are 2.4 GHz and need a hub of their own.
+Two more label families have buildable skeletons, not working firmware yet:
+[jupiter/io](ShelfKit-Firmware/jupiter/io/README.md) (TI CC2510, SDCC) and
+[saturn/zbs243](ShelfKit-Firmware/saturn/zbs243/README.md) (SoluM ZBS243, SDCC). Build them with
+`--targets io,saturn` (or `every`).
 
 ### 2. The server
 
@@ -248,7 +259,7 @@ tag, because the app-only hex skips the bootloader. The `.map` files stay out.
 
 | Path | What it is |
 |---|---|
-| `ShelfKit-Firmware/` | Firmware, one folder per board by fleet name: `jupiter/` (SES-imagotag tags: `europa/`, `io/`, `ganymede/`), `saturn/` (SoluM), `probes/` (hubs: `galileo/`, `juno/`, `voyager/`, `mariner/`), `telescopes/hubble/` (power meter), `platform/` (code per chip: the AX8052 bootloader, SDK and drivers, the CC25xx drivers), `common/` (the protocol every board shares), `tooling/` (build, flash, OTA, ID scripts). See [Documentation/fleet](Documentation/fleet/README.md) |
+| `ShelfKit-Firmware/` | Firmware, one folder per board by fleet name: `jupiter/` (SES-imagotag tags: `europa/`, `io/`, `ganymede/`), `saturn/` (SoluM), `probes/` (hubs: `galileo/`, `juno/`, `voyager/`, `mariner/`), `telescopes/hubble/` (power meter), `platform/` (code per chip: AX8052 bootloader/SDK, EFR32xG22 OTA bootloader & RAIL, CC25xx drivers), `common/` (the protocol every board shares), `tooling/` (build, flash, OTA, ID scripts). See [Documentation/fleet](Documentation/fleet/README.md) |
 | `ShelfKit-Server/` | The web app, image pipeline, `shelfkit/inkservices/` (app host), `shelfkit/inklayout/` (layout language) and `inkapps/` (the apps). See its [README](ShelfKit-Server/README.md) |
 | `Documentation/` | Protocol, power, NFC, OTA and panel notes, datasheets, plans, screenshots |
 | `Resources/`, `Data/` | Sample images; captured flash dumps |
@@ -279,6 +290,7 @@ web pages are the app.
 | [power-deepdive.md](Documentation/power-deepdive.md) | The CR2450 budget and power options |
 | [nfc-field-detect.md](Documentation/nfc-field-detect.md) | NFC wake-on-field: pin, EEPROM config, findings |
 | [fleet/README.md](Documentation/fleet/README.md) | **Every board by fleet name** (Europa, Io, Ganymede, Galileo, Juno, Voyager, Hubble...): which firmware, release file, programmer and hub each one needs; one page per board |
+| [ganymede-bringup.md](Documentation/ganymede-bringup.md) | Ganymede 7.4" BWRY (EFR32FG22) bring-up, SWD unlock/flashing, RAIL, multi-colour ECO, EM2 sleep and 24-bit OTA guide |
 | [signal-list.md](Documentation/signal-list.md) | Pin map of the Vusion board |
 | [ShelfKit-Server/README.md](ShelfKit-Server/README.md) | The web app in depth: screens, pipeline, API, compression |
 | [tooling/README.md](ShelfKit-Firmware/tooling/README.md) | Building, flashing, OTA sending, ID assignment, flash read-back |
@@ -286,8 +298,10 @@ web pages are the app.
 ## Notes
 
 - **License:** the code in each `src/` has no license declared yet. The Axsem SDK under
-  `ShelfKit-Firmware/platform/ax8052/sdk/` and `platform/ax8052/lib/` keeps its original terms: compiler headers are GPL with a linking
-  exception, and the rest is vendor-licensed.
+  `ShelfKit-Firmware/platform/ax8052/sdk/` and `platform/ax8052/lib/` keeps its original terms
+  (compiler headers are GPL with a linking exception, the rest is vendor-licensed), and the
+  Silicon Labs RAIL library under `ShelfKit-Firmware/platform/efr32xg22/rail/` keeps its Silicon
+  Labs MSLA terms.
 - The screenshots are the running app with simulated serial data and a stand-in AI service, since
   a screenshot can't include a physical tag. The tag screens in them are the real output of the
   apps.

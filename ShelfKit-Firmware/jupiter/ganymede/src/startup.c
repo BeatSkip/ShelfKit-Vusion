@@ -1,10 +1,9 @@
 /**
  * @file startup.c
- * @brief Cortex-M33 vector table and reset handler for the EFR32FG22
+ * @brief Cortex-M33 vector table and reset handler for the EFR32FG22 (64 device IRQs)
  *
- * Minimal on purpose: the first 16 system vectors, a catch-all for the device interrupts,
- * .data copied from flash and .bss cleared before main(). When the Gecko SDK is brought in,
- * its startup_efr32fg22.c (with the named device vectors) replaces this file.
+ * Wires the radio IRQ handlers provided by Silicon Labs librail_efr32xg22_gcc_release.a
+ * and BURTC_IRQHandler for low-power wakeups.
  */
 
 #include <stdint.h>
@@ -21,18 +20,34 @@ void Default_Handler(void)
         ;
 }
 
-void NMI_Handler(void)        __attribute__((weak, alias("Default_Handler")));
-void HardFault_Handler(void)  __attribute__((weak, alias("Default_Handler")));
-void MemManage_Handler(void)  __attribute__((weak, alias("Default_Handler")));
-void BusFault_Handler(void)   __attribute__((weak, alias("Default_Handler")));
-void UsageFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
-void SecureFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
-void SVC_Handler(void)        __attribute__((weak, alias("Default_Handler")));
-void DebugMon_Handler(void)   __attribute__((weak, alias("Default_Handler")));
-void PendSV_Handler(void)     __attribute__((weak, alias("Default_Handler")));
-void SysTick_Handler(void)    __attribute__((weak, alias("Default_Handler")));
+void NMI_Handler(void)          __attribute__((weak, alias("Default_Handler")));
+void HardFault_Handler(void)    __attribute__((weak, alias("Default_Handler")));
+void MemManage_Handler(void)    __attribute__((weak, alias("Default_Handler")));
+void BusFault_Handler(void)     __attribute__((weak, alias("Default_Handler")));
+void UsageFault_Handler(void)   __attribute__((weak, alias("Default_Handler")));
+void SecureFault_Handler(void)  __attribute__((weak, alias("Default_Handler")));
+void SVC_Handler(void)          __attribute__((weak, alias("Default_Handler")));
+void DebugMon_Handler(void)     __attribute__((weak, alias("Default_Handler")));
+void PendSV_Handler(void)       __attribute__((weak, alias("Default_Handler")));
+void SysTick_Handler(void)      __attribute__((weak, alias("Default_Handler")));
 
-#define DEVICE_IRQS 51          /* EFR32FG22: TODO(sdk) name them from startup_efr32fg22.c */
+/* Device IRQs used by BURTC and Silicon Labs RAIL */
+void BURTC_IRQHandler(void)     __attribute__((weak, alias("Default_Handler")));
+void EMUDG_IRQHandler(void)     __attribute__((weak, alias("Default_Handler")));
+void AGC_IRQHandler(void)       __attribute__((weak, alias("Default_Handler")));
+void BUFC_IRQHandler(void)      __attribute__((weak, alias("Default_Handler")));
+void FRC_PRI_IRQHandler(void)   __attribute__((weak, alias("Default_Handler")));
+void FRC_IRQHandler(void)       __attribute__((weak, alias("Default_Handler")));
+void MODEM_IRQHandler(void)     __attribute__((weak, alias("Default_Handler")));
+void PROTIMER_IRQHandler(void)  __attribute__((weak, alias("Default_Handler")));
+void RAC_RSM_IRQHandler(void)   __attribute__((weak, alias("Default_Handler")));
+void RAC_SEQ_IRQHandler(void)   __attribute__((weak, alias("Default_Handler")));
+void RDMAILBOX_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+void RFSENSE_IRQHandler(void)   __attribute__((weak, alias("Default_Handler")));
+void PRORTC_IRQHandler(void)    __attribute__((weak, alias("Default_Handler")));
+void SYNTH_IRQHandler(void)     __attribute__((weak, alias("Default_Handler")));
+
+#define DEVICE_IRQS 64
 
 typedef void (*vector)(void);
 
@@ -52,7 +67,24 @@ const vector vectors[16 + DEVICE_IRQS] = {
     0,
     PendSV_Handler,
     SysTick_Handler,
-    [16 ... 16 + DEVICE_IRQS - 1] = Default_Handler,
+    [16 +  0 ... 16 + 17] = Default_Handler,
+    [16 + 18]             = BURTC_IRQHandler,
+    [16 + 19 ... 16 + 28] = Default_Handler,
+    [16 + 29]             = EMUDG_IRQHandler,
+    [16 + 30]             = Default_Handler,
+    [16 + 31]             = AGC_IRQHandler,
+    [16 + 32]             = BUFC_IRQHandler,
+    [16 + 33]             = FRC_PRI_IRQHandler,
+    [16 + 34]             = FRC_IRQHandler,
+    [16 + 35]             = MODEM_IRQHandler,
+    [16 + 36]             = PROTIMER_IRQHandler,
+    [16 + 37]             = RAC_RSM_IRQHandler,
+    [16 + 38]             = RAC_SEQ_IRQHandler,
+    [16 + 39]             = RDMAILBOX_IRQHandler,
+    [16 + 40]             = RFSENSE_IRQHandler,
+    [16 + 41]             = PRORTC_IRQHandler,
+    [16 + 42]             = SYNTH_IRQHandler,
+    [16 + 43 ... 16 + 63] = Default_Handler,
 };
 
 void Reset_Handler(void)
@@ -65,8 +97,11 @@ void Reset_Handler(void)
     for (dst = &_sbss; dst < &_ebss;)
         *dst++ = 0;
 
-    /* the FPU is on the chip; let the code use it (CPACR: CP10 + CP11 full access) */
+    /* Point VTOR at this image's vector table (0x00004000 behind bootloader) */
+    *(volatile uint32_t *)0xE000ED08u = (uint32_t)(uintptr_t)vectors;
+    /* Enable FPU (CPACR: CP10 + CP11 full access) — RAIL is compiled with hard FP */
     *(volatile uint32_t *)0xE000ED88u |= (0xFu << 20);
+    __asm volatile ("dsb\n isb");
 
     main();
     for (;;)

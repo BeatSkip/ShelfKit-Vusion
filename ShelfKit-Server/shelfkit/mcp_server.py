@@ -46,11 +46,13 @@ def _clean_tag(tag: Any) -> str:
     return s.zfill(4)
 
 
-def _check_axsem_hex(path: str, allowed_kinds: tuple[str, ...], purpose: str) -> str:
+def _check_axsem_hex(path: str, allowed_kinds: tuple[str, ...], purpose: str,
+                     allow_ganymede: bool = False) -> str:
     name = Path(path).name
     if not name.lower().endswith(".hex"):
         raise ValueError(f"{purpose} requires a .hex file, got {name!r}")
-    if not flasher.axsem_image(name):
+    is_ganymede = allow_ganymede and name.lower().startswith("shelfkit-ganymede")
+    if not flasher.axsem_image(name) and not is_ganymede:
         raise ValueError(f"refusing {purpose} of non-Axsem image {name!r}")
     kind = flasher.hex_kind(name)
     if kind not in allowed_kinds:
@@ -349,7 +351,7 @@ def tool_tag_action(args: dict) -> dict:
         path = str(args.get("path") or "").strip()
         if not path:
             raise ValueError("path is required for action='ota' (e.g. 'Release/shelfkit-europa-latest.hex')")
-        _check_axsem_hex(path, ("app",), "OTA firmware update")
+        _check_axsem_hex(path, ("app",), "OTA firmware update", allow_ganymede=True)
         code, resp = _http("POST", f"/api/tags/{hex_id}/flash", {"path": path})
     elif action == "nfc":
         code, resp = _http("POST", f"/api/tags/{hex_id}/nfc", {})

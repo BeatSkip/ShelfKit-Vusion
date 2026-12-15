@@ -17,6 +17,12 @@ tag announces itself and its file is new or changed since the last successful pu
 --rotate, default 90 = a 296x152 landscape source) and sent. The tag refreshes its panel
 (~15 s) at the end of the transfer.
 
+A Ganymede tag (7.4" BWRY, board 0x13) needs --display vusion-7.4-bwry on send/serve:
+the image (800x480, or 480x800 native; --rotate defaults to 0 then) is encoded as the
+native 2bpp frame and sent as one native multi-colour ECO file (black, red, yellow)
+on plane 0 when it compresses to at most 16 KB, else as two plain 48,000-byte halves
+on planes 0 and 1.
+
 show: draw an image on the HUB's own panel (needs a hub built with img_rx, banner "show=1").
 stats: render this machine's CPU/RAM/disk as a frame and show it on the hub.
     python ShelfKit-Server/shelfkit/hubhost.py COM4 show pic.png
@@ -58,12 +64,27 @@ ECO_MAX = 2560              # SM_ECO_MAX: the tag's buffer for one compressed pl
 # ("img zplane <n>B <s>s"), tune these from it. The batch retry covers a miss.
 DECODE_SETTLE_S = 0.5
 DECODE_S_PER_BYTE = 0.0008
+# Ganymede (7.4" BWRY) takes one native N = 3 ECO file of up to ECO_MAX_BWRY bytes on
+# plane 0 (shelfkit/eco.py compress_bwry, jupiter/ganymede/src/eco_rx.c). Its ZEND only
+# checks the file (header, tables, chain-code boundaries: milliseconds on the 38.4 MHz
+# Cortex-M33); the decode runs at IMG_END, straight into the panel. So a ZEND longer than
+# Europa's buffer can only be Ganymede's, and gets a short fixed settle instead of the
+# per-byte estimate (which would be ~13 s for a full 16 KB file).
+ECO_MAX_BWRY = 16384        # ECO_POOL_SIZE in Ganymede's eco_rx.h
+EUROPA_ECO_MAX = 2560       # SM_ECO_MAX, fixed: ECO_MAX may be patched to force raw
+DECODE_SETTLE_BWRY_S = 0.5
+DECODE_SETTLE_MAX_S = DECODE_SETTLE_S + DECODE_S_PER_BYTE * EUROPA_ECO_MAX   # ~2.55 s
 
 
 def decode_settle(zend):
     """Seconds to wait after a ZEND frame before the next frame."""
-    return DECODE_SETTLE_S + DECODE_S_PER_BYTE * (zend[2] | (zend[3] << 8))
+    n = zend[2] | (zend[3] << 8)
+    if n > EUROPA_ECO_MAX:
+        return DECODE_SETTLE_BWRY_S
+    return DECODE_SETTLE_S + DECODE_S_PER_BYTE * n
 PLANE_BW, PLANE_RED = 0, 1
+ECO_PLANE_BYTES = 152 * 296 // 8   # eco.PLANE_BYTES: Europa's plane, one N = 1 file each
+BWRY_HALF_BYTES = 48000             # png2epd.BWRY_PLANE_BYTES: half a Ganymede 2bpp frame
 CHUNK = 28                  # SM_IMG_CHUNK
 BEGIN_SETTLE_S = 2.0        # the tag resets the panel after acknowledging BEGIN and answers nothing meanwhile.
                             # Measured ~0.9 s (power rail, reset, booster); the tag's receiver is on for
@@ -218,12 +239,35 @@ def image_messages(bw, red, chunk=CHUNK, compress=True):
     With compress, each plane goes as ECO chain code (ZCHUNKs + ZEND) when that is
     smaller and fits the tag's buffer - a label is ~0.5-0.8 KB instead of 5.6 KB -
     and as plain CHUNKs otherwise (dithered photos). The hub's own panel (`D` lines)
-    does not decode ECO: it is fed with compress=False."""
+    does not decode ECO: it is fed with compress=False.
+
+    Europa's 5624-byte BWR planes go as one N = 1 ECO file each. Ganymede's two
+    48,000-byte BWRY halves are joined into the native 2bpp frame and go as ONE native
+    multi-colour ECO file (N = 3: black, red, yellow) on plane 0 - ZCHUNKs, one ZEND -
+    when it fits the tag's ECO_MAX_BWRY buffer, else as the plain halves on planes 0
+    and 1. Planes of any other size always go plain. Every offset must fit the 16-bit
+    field of SM_OP_IMG_CHUNK."""
     yield bytes([OP_BEGIN])
+    bw, red = bytes(bw), bytes(red)
+    if compress and len(bw) == BWRY_HALF_BYTES and len(red) == BWRY_HALF_BYTES:
+        try:
+            from . import eco
+        except ImportError:             # run as a script: shelfkit/ is on sys.path
+            import eco
+        frame = bw + red
+        packed = eco.compress_bwry(frame)
+        if len(packed) <= ECO_MAX_BWRY and len(packed) < len(frame):
+            for off in range(0, len(packed), chunk):
+                yield bytes([OP_ZCHUNK, PLANE_BW, off & 0xFF, off >> 8]) + packed[off:off + chunk]
+            yield bytes([OP_ZEND, PLANE_BW, len(packed) & 0xFF, len(packed) >> 8])
+            yield bytes([OP_END])
+            return
     for plane, data in ((PLANE_BW, bw), (PLANE_RED, red)):
         data = bytes(data)
+        if len(data) > 0x10000:
+            raise ValueError(f"plane {plane} is {len(data)} bytes: chunk offsets are 16-bit")
         packed = None
-        if compress:
+        if compress and len(data) == ECO_PLANE_BYTES:
             try:
                 from . import eco
             except ImportError:         # run as a script: shelfkit/ is on sys.path
@@ -349,8 +393,8 @@ class Hub:
                 progress(i, len(msgs))
         return True
 
-    def send_image(self, addr, bw, red, progress=None):
-        msgs = list(image_messages(bw, red))
+    def send_image(self, addr, bw, red, progress=None, compress=True):
+        msgs = list(image_messages(bw, red, compress=compress))
         for i, msg in enumerate(msgs):
             if not self.send_data(addr, msg):
                 print(f"  {addr:04x}: gave up at message {i + 1}/{len(msgs)}")
@@ -367,13 +411,25 @@ class Hub:
         return True
 
 
-def planes_for(path, rotate, dither):
+def _is_bwry(display):
+    try:
+        from . import displays
+    except ImportError:
+        import displays
+    return displays.preset(display).encoding == "bwry"
+
+
+def planes_for(path, rotate, dither, display=None):
+    """(plane 0, plane 1) for the tag's panel: Europa's BW + red planes by default,
+    the two 48,000-byte BWRY halves for display "vusion-7.4-bwry"."""
     # png2epd is imported here, not at module load, so that `ping` and the hub
     # command channel still work when Pillow is not installed.
     try:
         from . import png2epd          # imported as shelfkit.hubhost
     except ImportError:                # run directly: python shelfkit/hubhost.py
         import png2epd
+    if display is not None and _is_bwry(display):
+        return png2epd.load_bwry_planes(path, rotate, dither)
     return png2epd.load_planes(path, rotate, dither)
 
 
@@ -404,7 +460,8 @@ def cmd_stats(hub, args):
 
 def cmd_send(hub, args):
     addr = int(args.addr, 16)
-    bw, red = planes_for(args.png, args.rotate, args.dither)
+    display = getattr(args, "display", None)
+    bw, red = planes_for(args.png, args.rotate, args.dither, display)
     start = time.monotonic()
     ok = hub.send_image(addr, bw, red, lambda i, n: print(f"  {i}/{n}", flush=True))
     print(("sent" if ok else "FAILED") + f" in {time.monotonic() - start:.1f} s")
@@ -414,6 +471,8 @@ def cmd_send(hub, args):
 def file_key(path, args):
     h = hashlib.sha256(Path(path).read_bytes())
     h.update(f"{args.rotate}{args.dither}".encode())
+    if getattr(args, "display", None):
+        h.update(args.display.encode())
     return h.hexdigest()
 
 
@@ -435,7 +494,8 @@ def cmd_serve(hub, args):
             if sent.get(name) == key or cooldown.get(name, 0) > time.monotonic():
                 continue
             print(f"tag {name} announced, new image {png.name}")
-            bw, red = planes_for(png, args.rotate, args.dither)
+            display = getattr(args, "display", None)
+            bw, red = planes_for(png, args.rotate, args.dither, display)
             if hub.send_image(addr, bw, red):
                 sent[name] = key
                 state_path.write_text(json.dumps(sent, indent=2))
@@ -457,8 +517,11 @@ def main():
             p.add_argument("png")
         else:
             p.add_argument("folder")
-        p.add_argument("--rotate", type=int, default=90, choices=[0, 90, 180, 270])
+        p.add_argument("--rotate", type=int, default=None, choices=[0, 90, 180, 270],
+                       help="default 90 (Europa), 0 for --display vusion-7.4-bwry")
         p.add_argument("--dither", action="store_true")
+        p.add_argument("--display", default=None,
+                       help="the tags' panel preset: vusion-2.6-bwr (default) or vusion-7.4-bwry")
     p = sub.add_parser("show", help="draw an image on the hub's own panel")
     p.add_argument("png")
     p.add_argument("--rotate", type=int, default=90, choices=[0, 90, 180, 270])
@@ -473,6 +536,8 @@ def main():
         import gpio_lines
     gpio_lines.add_arguments(ap)
     args = ap.parse_args()
+    if getattr(args, "rotate", 0) is None:
+        args.rotate = 0 if getattr(args, "display", None) and _is_bwry(args.display) else 90
 
     if args.list:
         for p in list_ports.comports():

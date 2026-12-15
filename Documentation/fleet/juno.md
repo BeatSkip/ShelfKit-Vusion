@@ -14,7 +14,7 @@
 | **Release file** | `shelfkit-juno-latest.hex` |
 | **Flash with** | CC Debugger on the stick's debug header + TI SmartRF Flash Programmer (`SmartRFProgConsole S EPV F=...`) |
 | **Talks to** | Ganymede; Saturn moons later |
-| **Status** | Built, not flashed (2026-12-14) |
+| **Status** | **In service (bench):** Juno-1 running `fw=1.1.0-56` on ch 25 / PAN `0x535A`, verified live with Ganymede-6C87 (check-ins, multi-colour ECO image push, 24-bit wireless OTA); upgrade Juno-1 to `1.1.1+` once CC Debugger is wired to its header for `board=13` logging (2026-12-15) |
 | **Units** | Juno-1: IEEE address 00:12:4B:00:1C:D4:A8:B5. Juno-2: not read yet |
 | **Skill / deep docs** | [`probes/juno/README.md`](../../ShelfKit-Firmware/probes/juno/README.md) |
 

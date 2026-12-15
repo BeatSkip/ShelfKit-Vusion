@@ -542,7 +542,7 @@ class AppHost:
             self.image_dir.mkdir(parents=True, exist_ok=True)
             path = self.image_dir / f"{hex_id}.png"
             image.save(path, format="PNG")
-            rendered = preview.render(path, "stretch", "threshold")
+            rendered = preview.render(path, "stretch", "threshold", tag.display.id)
             digest = hashlib.sha1(rendered.bw + rendered.red).hexdigest()
             if not force and digest == binding.get("last_hash"):
                 return {"ok": True, "pushed": False, "skipped": "identical"}

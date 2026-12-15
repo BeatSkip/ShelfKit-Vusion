@@ -97,6 +97,11 @@
 
 #define SM_PLANE_BW         0
 #define SM_PLANE_RED        1
+#define SM_PLANE_YELLOW     2       /* 4-colour BWRY (Ganymede) and multi-colour ECO planes */
+#define SM_PLANE_BLUE       3       /* future 6/7-colour panels (Spectra 6 / ACeP) */
+#define SM_PLANE_GREEN      4
+#define SM_PLANE_ORANGE     5
+#define SM_PLANE_MAGENTA    6       /* 8-colour palette (ECO Table 3) */
 
 #define SM_IMG_HDR          4
 #define SM_IMG_CHUNK        28      /* SL_MAX_PAYLOAD - SM_IMG_HDR */
@@ -138,6 +143,18 @@
 
 #define SM_FW_HDR           3
 #define SM_FW_CHUNK         28      /* SL_MAX_PAYLOAD - SM_FW_HDR */
+
+/*
+ * Extended 24-bit firmware update for 32-bit / >64 KB flash tags (e.g. Ganymede EFR32FG22,
+ * 256 KB flash, app at 0x00004000, W25Q80 staging slot):
+ *   BEGIN24 : [0] SM_OP_FW_BEGIN24, [1..3] image length (LE24), [4..7] IEEE CRC-32 (LE32)
+ *   CHUNK24 : [0] SM_OP_FW_CHUNK24, [1..3] offset in image (LE24), [4..] data
+ *   END     : [0] SM_OP_FW_END (shared with 16-bit OTA: verify length, CRC-32, SKBD, commit, reset)
+ */
+#define SM_OP_FW_BEGIN24    21
+#define SM_OP_FW_CHUNK24    22
+#define SM_FW_HDR24         4
+#define SM_FW_CHUNK24       27      /* SL_MAX_PAYLOAD - SM_FW_HDR24 */
 
 /*
  * Identity assignment (hub -> tag), one DATA frame:
