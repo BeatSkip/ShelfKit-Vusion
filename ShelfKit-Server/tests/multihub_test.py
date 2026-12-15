@@ -98,9 +98,10 @@ class FakeHub:
         self.buf += (text + "\r\n").encode("latin-1")
 
     def poll(self, addr: int, board: int) -> None:
-        """A tag checks in through this hub, which answers from its pre-arms."""
-        self.say(f"POLL src={addr:04x} seq=01 rssi=-50 st=00 vdd=0300 up=3600s board={board:02x}")
+        """A tag checks in through this hub, which answers from its pre-arms. The hub logs
+        its answer first: that is on the air before it has time to print the poll."""
         self.say(f"RSP {addr:04x} cmd={'01' if addr in self.armed else '00'}")
+        self.say(f"POLL src={addr:04x} seq=01 rssi=-50 st=00 vdd=0300 up=3600s board={board:02x}")
         self.armed.discard(addr)
 
     def write(self, data) -> int:
@@ -280,12 +281,18 @@ def test_two_hubs(tmp: Path) -> None:
     app._tag_hub_at[EUROPA] -= 60
     a.poll(0x0101, 0x11)                         # (its neighbour stays)
     b.poll(EUROPA, 0x11)
-    check("the new hub delivers and the old one is told to forget it",
-          wait_for(lambda: b.data(EUROPA) and EUROPA not in a.armed)
+    check("the new hub is armed and the old one is told to forget it",
+          wait_for(lambda: EUROPA in b.armed and EUROPA not in a.armed)
           and a.about(EUROPA) == ["U0100"], (a.armed, a.about(EUROPA), b.about(EUROPA)))
+    time.sleep(0.2)
+    check("nothing is sent to a tag its new hub just told to sleep", b.data(EUROPA) == [],
+          b.data(EUROPA))
     a.poll(EUROPA, 0x11)                         # well within HUB_STICKY_S
     time.sleep(0.2)
     check("a tag both hear at once does not flap", app.tag_hub[EUROPA] == "b", app.tag_hub)
+
+    check("its command arrives through the new hub", deliver(app, b, EUROPA, 0x11)
+          and b.data(EUROPA) and not a.data(EUROPA), app.queue_jobs())
 
     print("a hub that resets")
     app.queue_poll_interval(0x0101, 300)
@@ -549,6 +556,46 @@ def test_windows_clash() -> None:
         close(app)
 
 
+def test_restart_reopens_open_panes(tmp: Path) -> None:
+    print("restart reopens previously open ports")
+    PORTS.clear()
+    PORTS.update({"COM_A": FakeHub(GALILEO), "COM_B": FakeHub(None), "COM_C": FakeHub(JUNO)})
+    path = tmp / "restart.db"
+    store = Store(path)
+    app = App([PortSpec("A", "COM_A"), PortSpec("B", "COM_B")], auto_open=False, store=store)
+    app.open_pane("a")
+    added = app.add_hub("COM_C")
+    check("added hub c is open while b stays closed",
+          added.get("ok") and app.panes["a"].worker.is_open
+          and not app.panes["b"].worker.is_open and app.panes["c"].worker.is_open, added)
+    fired = []
+    app.supervised = True
+    app._restart_cb = lambda: fired.append(True)
+    ok, code, _ = app.request_restart()
+    check("request_restart succeeds", ok and code == 200 and len(fired) == 1)
+    close(app)
+    store.close()
+
+    # First startup after restart (with auto_open=False, like no CLI ports): a and c reopen, b stays closed
+    store = Store(path)
+    app2 = App([PortSpec("A", ""), PortSpec("B", "")], auto_open=False, store=store)
+    check("open panes reopen across restart",
+          app2.panes["a"].worker.is_open and not app2.panes["b"].worker.is_open
+          and app2.panes["c"].worker.is_open,
+          {k: p.worker.is_open for k, p in app2.panes.items()})
+    close(app2)
+    store.close()
+
+    # Next cold start (no request_restart): one-shot setting was consumed, nothing auto-opens
+    store = Store(path)
+    app3 = App([PortSpec("A", ""), PortSpec("B", "")], auto_open=False, store=store)
+    check("cold start stays closed after one-shot consumed",
+          not any(p.worker.is_open for p in app3.panes.values()),
+          {k: p.worker.is_open for k, p in app3.panes.items()})
+    close(app3)
+    store.close()
+
+
 ORIGINAL_MAKE = serial_link._make_serial
 
 
@@ -563,7 +610,8 @@ def main() -> int:
             tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         tmp = Path(folder)
         for test in (lambda: test_two_hubs(tmp), test_routing_rules, test_single_hub,
-                     lambda: test_add_hubs(tmp), lambda: test_promote(tmp)):
+                     lambda: test_add_hubs(tmp), lambda: test_promote(tmp),
+                     lambda: test_restart_reopens_open_panes(tmp)):
             test()
     print("\n" + ("ALL PASS" if not FAILED else "FAILED: " + ", ".join(FAILED)))
     return 1 if FAILED else 0

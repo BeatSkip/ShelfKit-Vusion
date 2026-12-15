@@ -82,6 +82,7 @@ TAG_BOARD_RADIO = {0x11: "axsem", 0x12: "cc2500", 0x13: "cc2531",
 # through another hub within this long does not move it.
 HUB_STICKY_S = 2.0
 HUBS_SETTING = "hubs.added"       # the panes added on the Hubs screen: [{"key", "name"}]
+RESTART_OPEN_SETTING = "restart.open"  # one-shot: pane keys that were open before a restart
 RE_PANE_KEY = re.compile(r"[a-z0-9]{1,16}")
 MAX_PANES = 12
 # What the tag logs when it has handled one (see jupiter/europa/src/fw_rx.c): "id set 0102"
@@ -385,6 +386,7 @@ class App:
         self.flash = Flasher(self)              # firmware flashing: debugger or bootloader
         self.keys: list[str] = []
         self.panes: dict[str, Pane] = {}
+        self._restart_open: list[str] = []
         for i, spec in enumerate(specs):
             key = pane_key(spec.name, i)
             self.keys.append(key)
@@ -398,13 +400,19 @@ class App:
         self.hubdisp.start()
         self._fastbaud_failed: set[str] = set() # panes whose bridge failed fast UART negotiation
         threading.Thread(target=self._heartbeat_loop, name="hub-heartbeat", daemon=True).start()
+        to_open: list[str] = []
         if auto_open:
             for key in list(self.keys):
                 if key == self.tag_key() and not self.prefs["show_tag_port"]:
                     continue                 # hidden in Settings: leave that port alone
                 if self.panes[key].removed:
                     continue                 # removed on the Hubs screen
-                self.open_pane(key)
+                to_open.append(key)
+        for key in self._restart_open:
+            if key in self.panes and not self.panes[key].removed and key not in to_open:
+                to_open.append(key)
+        for key in to_open:
+            self.open_pane(key)
 
     def _new_pane(self, key: str, spec: PortSpec) -> Pane:
         return Pane(key, spec, on_line=lambda text: self._on_line(key, text))
@@ -437,6 +445,11 @@ class App:
         stored_prefs = saved.get(prefs_mod.SETTING_KEY)
         if isinstance(stored_prefs, dict):
             self.prefs, _ = prefs_mod.clean(stored_prefs)
+        restart_open = saved.get(RESTART_OPEN_SETTING)
+        if restart_open is not None:
+            self.store.forget_setting(RESTART_OPEN_SETTING)
+            if isinstance(restart_open, list):
+                self._restart_open = [str(k) for k in restart_open if isinstance(k, str)]
         self._restore_hubs(saved)
         for key, pane in self.panes.items():
             port = saved.get(f"pane.{key}.port")
@@ -916,7 +929,10 @@ class App:
             rsp = RE_RSP.match(text)
             if rsp:
                 rsp_addr, rsp_val = int(rsp.group(1), 16), int(rsp.group(2), 16)
-                if self.tag_hub.get(rsp_addr, key) == key:
+                # The hub prints this before the POLL line, so a tag that just moved is still
+                # on its old hub here; only a second hub hearing the same check-in is ignored.
+                if (self.tag_hub.get(rsp_addr, key) == key
+                        or time.time() - self._tag_hub_at.get(rsp_addr, 0.0) > HUB_STICKY_S):
                     self.rsp_cmd[rsp_addr] = (rsp_val, time.time())
                 # cmd=01 consumed the pre-arm; cmd=00 says the hub had none either way
                 if self._armed_on.get(rsp_addr, key) == key:
@@ -1272,6 +1288,9 @@ class App:
                 "error": "refusing to restart: Python syntax errors found",
                 "errors": errors,
             }
+        with self.lock:
+            open_keys = [k for k in self.keys if self.panes[k].worker.is_open]
+        self._save_setting(RESTART_OPEN_SETTING, open_keys)
         self._event("restart", None, "server restart requested")
         self._restart_cb()
         return True, 200, {

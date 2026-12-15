@@ -67,9 +67,9 @@ static void pwr_park_rail_pins(void)
     SPMODE = 0x00;
     PORTA &= (uint8_t)~0x03;        /* PA0 panel D/C, PA1 panel CS */
     DIRA |= 0x03;
-    PORTB &= (uint8_t)~0x26;        /* PB1 NFC CS, PB5 panel reset low; PB2 BUSY pull-up off */
-    DIRB |= 0x22;
-    DIRB &= (uint8_t)~0x04;         /* PB2 BUSY stays an input */
+    PORTB &= (uint8_t)~0x26;        /* PB5 panel reset low; PB1 NFC CS & PB2 BUSY pull-ups off */
+    DIRB |= 0x20;
+    DIRB &= (uint8_t)~0x06;         /* PB1 NFC CS (ext ~84 kOhm pull-up, -39.5 uA) & PB2 BUSY inputs */
     if (!NFC_ON()) {
         PORTB &= (uint8_t)~0x08;    /* PB3 NFC field detect: nothing listens, drive it low */
         DIRB |= 0x08;
@@ -98,6 +98,7 @@ void pwr_on(void)
          * gets to spi_init(), so no two chips share the bus for a moment */
         PORTA |= 0x02;
         PORTB |= 0x02;
+        DIRB |= 0x02;               /* PB1 was parked Hi-Z input; drive NFC CS high again */
         PORTC |= 0x01;
     }
 }

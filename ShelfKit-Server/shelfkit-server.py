@@ -171,8 +171,10 @@ def main(argv: list[str] | None = None) -> int:
     # flush=True so the URL is visible when the output is piped, not just on a
     # terminal (python block-buffers stdout otherwise).
     print(f"ShelfKit server on {url}{bind}", flush=True)
-    for spec, pane in zip(specs, app.panes.values()):
-        print(f"  {spec.name:<6} {spec.port or '(no port)':<12} {pane.worker.status}", flush=True)
+    for pane in app.panes.values():
+        if not pane.removed:
+            print(f"  {pane.spec.name:<6} {pane.spec.port or '(no port)':<12} {pane.worker.status}",
+                  flush=True)
     for pins in gpio_pins:
         print(f"  GPIO   {pins.port}: {pins.describe()}", flush=True)
     print(f"state: {args.db if store is not None else 'not persisted'}", flush=True)
