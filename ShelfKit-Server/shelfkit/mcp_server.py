@@ -106,6 +106,31 @@ def _resolve_hub_pane(state: dict, requested: str | None) -> str:
     raise ValueError("no serial panes configured")
 
 
+def _hubs_summary(state: dict) -> list[dict]:
+    """Every hub pane on one line each: which hub it is, its radio, port, health and flags."""
+    out = []
+    for hub in state.get("hubs") or []:
+        caps = hub.get("caps") or {}
+        air = hub.get("airtime") or {}
+        out.append({
+            "pane": hub.get("key"),
+            "name": hub.get("name"),
+            "hub": hub.get("title"),
+            "radio": hub.get("radio_text"),
+            "port": hub.get("port"),
+            "status": hub.get("status"),
+            "primary": hub.get("key") == state.get("hub"),
+            "heartbeat": (hub.get("heartbeat") or {}).get("state"),
+            "tags": hub.get("tags"),
+            "features": sorted(name for name, value in caps.items() if value is True),
+            "fastbaud": caps.get("fastbaud"),
+            "banner": caps.get("banner"),
+            "airtime_percent": air.get("percent"),
+            "prearmed": air.get("armed"),
+        })
+    return out
+
+
 def _active_tags_summary(state: dict, active_within_s: float | None = None) -> list[dict]:
     tag_info = state.get("tag_info") or {}
     rows: list[dict] = []
@@ -129,6 +154,8 @@ def _active_tags_summary(state: dict, active_within_s: float | None = None) -> l
             "hex_id": hex_id,
             "alias": info.get("alias"),
             "notes": info.get("notes"),
+            "board": info.get("board_name"),
+            "hub_pane": info.get("hub"),
             "seen_age_s": seen,
             "fw": fw_str,
             "rail_off": info.get("rail_off"),
@@ -168,6 +195,7 @@ def tool_status(args: dict) -> dict:
         "admin": admin,
         "panes": state.get("panes"),
         "hub": state.get("hub"),
+        "hubs": _hubs_summary(state),
         "hub_caps": state.get("hub_caps"),
         "sending": state.get("sending"),
         "send_to": state.get("send_to"),
@@ -488,6 +516,7 @@ def tool_restart_server(args: dict) -> dict:
         "new_pid": after.get("pid"),
         "uptime_s": after.get("uptime_s"),
         "panes": state.get("panes"),
+        "hubs": _hubs_summary(state),
         "hub_caps": state.get("hub_caps"),
         "recent_log": log.get("lines") if isinstance(log, dict) else [],
     }
@@ -496,7 +525,7 @@ def tool_restart_server(args: dict) -> dict:
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "shelfkit_status",
-        "description": "Live ShelfKit server status: process PID/supervisor state, open serial panes, hub capabilities/baud, queue, air-time budget, and active tags (voltage, sag, R_int, temp, avg_ua, fw).",
+        "description": "Live ShelfKit server status: process PID/supervisor state, open serial panes, every hub (fleet name, radio, port, health, features, tags served), queue, air-time budget, and active tags (voltage, sag, R_int, temp, avg_ua, fw, and the hub pane that last heard each).",
         "inputSchema": {
             "type": "object",
             "properties": {

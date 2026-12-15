@@ -8,6 +8,8 @@ does not have to poll a queue.
 from __future__ import annotations
 
 import os
+import re
+import sys
 import threading
 from dataclasses import dataclass
 from typing import Callable
@@ -16,9 +18,10 @@ import serial
 from serial.tools import list_ports
 
 try:
-    from . import gpio_lines
+    from . import gpio_lines, win_ports
 except ImportError:     # imported as a script module (hubhost.py run directly)
     import gpio_lines
+    import win_ports
 
 # The applications' rate (shelfhw.c). The bootloader on the same wire still runs at
 # 38400, so its few boot lines show up here as noise - see "The two line rates".
@@ -33,6 +36,7 @@ class PortSpec:
     name: str
     port: str
     baud: int = DEFAULT_BAUD
+    guessed: bool = False       # a detected port nobody asked for, filled in at startup
 
 
 # The Raspberry Pi's names for its header UART (GPIO14/15) and the second one. pyserial
@@ -41,9 +45,90 @@ class PortSpec:
 PI_UART_ALIASES = ("/dev/serial0", "/dev/serial1")
 
 
+# The USB ids of the fleet's CDC boards: a name for a port whose product string is missing
+# or generic. Juno's id is TI's own for a CC2531 CDC device.
+USB_BOARDS = {
+    (0x0451, 0x16A8): "Juno (CC2531)",
+    (0xCAFE, 0x4013): "Hubble (INA219)",
+    (0xCAFE, 0x4012): "Voyager (RP2350)",
+}
+# Descriptions that say nothing about which board it is
+GENERIC_DESCRIPTIONS = ("", "usb serial device", "usb serial", "usb serial port", "usb device",
+                        "usb composite device", "cdc", "cdc acm", "virtual com port", "n/a")
+RE_USB_INSTANCE = re.compile(r"^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})", re.I)
+RE_COM_SUFFIX = re.compile(r"\s*\(COM\d+\)\s*$", re.I)
+
+
+def _usb_ids(instance: str) -> tuple[int, int] | None:
+    match = RE_USB_INSTANCE.match(instance)
+    return (int(match.group(1), 16), int(match.group(2), 16)) if match else None
+
+
+def _record_for(info, records: list):
+    """The PnP record of one pyserial port, or None. The COM number alone is not enough:
+    two devices can have the same one, so the USB ids (or the instance id, which is
+    pyserial's hwid for anything not USB) must fit too."""
+    same = [r for r in records if r.com.casefold() == info.device.casefold()]
+    vid, pid = getattr(info, "vid", None), getattr(info, "pid", None)
+    if vid is not None:
+        same = [r for r in same if _usb_ids(r.instance) == (vid, pid)]
+        serial_no = (getattr(info, "serial_number", None) or "").casefold()
+        exact = [r for r in same if serial_no
+                 and r.instance.rpartition("\\")[2].casefold() == serial_no]
+        return (exact or same or [None])[0]
+    hwid = (info.hwid or "").casefold()
+    exact = [r for r in same if r.instance.casefold() == hwid]
+    if exact:
+        return exact[0]
+    same = [r for r in same if _usb_ids(r.instance) is None]
+    return same[0] if len(same) == 1 else None
+
+
+def _windows_ports(infos: list, records: list) -> list[tuple[str, str]]:
+    """pyserial's ports with the names the boards report, and a USB port that shares its
+    COM number with another device under its own device path."""
+    count: dict[str, int] = {}
+    for info in infos:
+        com = info.device.casefold()
+        count[com] = count.get(com, 0) + 1
+    out = []
+    for info in infos:
+        device, description = info.device, info.description or ""
+        record = _record_for(info, records)
+        ids = ((info.vid, info.pid) if getattr(info, "vid", None) is not None
+               else _usb_ids(record.instance) if record else None)
+        name = RE_COM_SUFFIX.sub("", description)
+        if ids is not None:
+            reported = record.bus_desc if record else ""
+            if reported.casefold() in GENERIC_DESCRIPTIONS:
+                reported = ""
+            if ids in USB_BOARDS or name.casefold() in GENERIC_DESCRIPTIONS:
+                known = USB_BOARDS.get(ids)
+                if known and reported.startswith("ShelfKit") \
+                        and known.split()[0].casefold() not in reported.casefold():
+                    reported = ""       # our firmware from before the fleet names
+                name = reported or known or name
+        if ids is not None and record and record.path and count[device.casefold()] > 1:
+            out.append((record.path, f"{name} ({device} \u2014 USB direct)"))
+        elif name != RE_COM_SUFFIX.sub("", description):
+            out.append((device, f"{name} ({device})"))
+        else:
+            out.append((device, description))
+    return out
+
+
 def available_ports() -> list[tuple[str, str]]:
-    """(device, description) for everything pyserial can see, for the pickers."""
-    found = [(p.device, p.description or "") for p in list_ports.comports()]
+    """(device, description) for everything pyserial can see, for the pickers.
+
+    On Windows the description carries the board's own USB product string, and a USB port
+    that shares its COM number with another device is listed by its device path."""
+    infos = list(list_ports.comports())
+    found = [(p.device, p.description or "") for p in infos]
+    if sys.platform == "win32":
+        try:
+            return _windows_ports(infos, win_ports.records())
+        except Exception:  # noqa: BLE001 - the plain list always works
+            return found
     aliases = []
     for alias in PI_UART_ALIASES:
         if os.path.exists(alias):
@@ -51,6 +136,45 @@ def available_ports() -> list[tuple[str, str]]:
             aliases.append((alias, f"Raspberry Pi UART ({os.path.basename(target)})"))
             found = [(dev, desc) for dev, desc in found if os.path.realpath(dev) != target]
     return aliases + found
+
+
+def resolve_port(port: str) -> str:
+    """What to hand to the OS for `port`. A COM number that a USB device shares with
+    something else (a Bluetooth port) becomes that USB device's own path: opening the
+    number would get either one. Everything else is returned unchanged."""
+    if sys.platform != "win32" or not re.fullmatch(r"COM\d+", port.strip(), re.I):
+        return port
+    same = [r for r in win_ports.records() if r.com.casefold() == port.strip().casefold()]
+    usb = [r for r in same if _usb_ids(r.instance) and r.path]
+    return usb[0].path if len(same) > 1 and len(usb) == 1 else port
+
+
+def port_id(port: str) -> str:
+    """One name per physical port, to compare two spellings of it: on Windows a COM number
+    and the device path of the same device come out equal."""
+    text = resolve_port((port or "").strip()).casefold()
+    if sys.platform == "win32" and text:
+        for record in win_ports.records():
+            if text in (record.com.casefold(), record.path.casefold()):
+                return record.path.casefold()
+    return text
+
+
+def usb_board(port: str) -> str | None:
+    """The fleet board behind a port by its USB ids ("Juno (CC2531)"), or None."""
+    try:
+        if sys.platform == "win32":
+            want = port_id(port)
+            for record in win_ports.records():
+                if record.path.casefold() == want:
+                    return USB_BOARDS.get(_usb_ids(record.instance))
+            return None
+        for info in list_ports.comports():
+            if info.device == port or os.path.realpath(info.device) == os.path.realpath(port):
+                return USB_BOARDS.get((info.vid, info.pid))
+    except Exception:  # noqa: BLE001 - only a hint
+        pass
+    return None
 
 
 def _set_line(ser, line: str, value: bool) -> bool:
@@ -88,7 +212,7 @@ def _make_serial(spec: PortSpec):
             rtscts=False,
         )
     ser = serial.Serial()
-    ser.port = spec.port
+    ser.port = resolve_port(spec.port)
     ser.baudrate = spec.baud
     ser.timeout = READ_TIMEOUT_S
     ser.write_timeout = 0.5

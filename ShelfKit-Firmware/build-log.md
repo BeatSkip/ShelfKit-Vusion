@@ -73,3 +73,4 @@ Appended by `Tooling/build-all.py`. `dirty` = the build had uncommitted changes,
 | 2026-12-14 04:07 | 1.1.0 | 68 | de87f1b dirty | axsem/label e1889381bd4259e0 (119643 B); axsem/hub 59b5932555b232ed (75930 B) | tag power fixes: EPD_BUSY PINB_2 (was PORTB_2), PB2 pull-up off (P3), glitch-free pwr_on()/pwr_is_on(), re-DPD flash in panel_off()/boot with fw_rx/img_rx guards, active-low wait before POF |
 | 2026-12-15 02:52 | 1.1.1 | 69 | dd4efdd dirty | jupiter/ganymede 2c458d37377a4632 (153903 B); platform/efr32xg22/bootloader a622615223255524 (3864 B) (version bump: patch) |
 | 2026-12-15 02:57 | 1.1.1 | 70 | dd4efdd dirty | jupiter/ganymede 3d52cc97cf37752f (153927 B); platform/efr32xg22/bootloader a622615223255524 (3864 B) |
+| 2026-12-15 17:14 | 1.1.1 | 71 | 6b85a01 dirty | telescopes/hubble 6efed37f7a0df0c8 (37979 B); probes/juno 4db039ba4c284d3e (29805 B); probes/voyager 308c8cbc6bd26fee (84992 B) |

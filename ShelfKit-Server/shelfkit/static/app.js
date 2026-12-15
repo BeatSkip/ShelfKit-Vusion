@@ -575,6 +575,7 @@ function tagRows() {
       radioFallback: !!detail.radio_fallback,       // on profile 0 for now: lost the hub
       board: detail.board ?? null,                  // board id it reports (shelfboard.h)
       boardName: detail.board_name || null,         // its fleet name, e.g. Europa
+      hub: detail.hub || null,                      // pane of the hub that last heard it
       radioPending: detail.radio_pending ?? null,
       radioSupported: !!detail.radio_supported,
       nfcUrl: detail.nfc_url || null,               // what its NFC chip opens, as read back
@@ -620,6 +621,29 @@ function visibleRows() {
 
 function hubPane() {
   return (state?.panes || []).find((pane) => pane.key === state.hub) || state?.panes?.[0] || null;
+}
+
+/** The hub a tag's commands go through: the one that last heard it, else the primary one. */
+function hubOf(row) {
+  return (state?.panes || []).find((pane) => pane.key === row.hub) || hubPane();
+}
+
+/** "Juno · cc2531 ch 25 · COM3" for the inspector. */
+function hubText(key) {
+  const pane = key && (state?.panes || []).find((item) => item.key === key);
+  if (!pane) return "Not known yet (at its next check-in)";
+  return [paneTitle(pane), pane.radio_text, portText(pane.port)].filter(Boolean).join(" · ")
+    + (pane.open ? "" : " · closed");
+}
+
+/** A port as people know it: a Windows device path is long, its COM number is not. */
+function portText(port) {
+  if (!port || !port.startsWith("\\\\?\\")) return port || "";
+  const listed = (state?.ports || []).find(([device]) => device.toLowerCase() === port.toLowerCase());
+  const com = listed?.[1].match(/\((COM\d+)[^()]*\)$/);
+  if (com) return `${com[1]} (USB direct)`;
+  const ids = port.match(/vid_([0-9a-f]{4})&pid_([0-9a-f]{4})/i);
+  return ids ? `USB ${ids[1]}:${ids[2]}` : port;
 }
 
 // ── shared tag parts ───────────────────────────────────────────────────────
@@ -1376,11 +1400,13 @@ function renderTable(rows) {
 
 // ── fleet: the screen ──────────────────────────────────────────────────────
 function renderHeadline(all) {
-  const hub = hubPane();
+  // one open hub is enough to hear tags; the top bar names the one that is closed
+  const hub = (state?.panes || []).find((pane) => isHubPane(pane) && !pane.removed && pane.open)
+    || hubPane();
   const closed = hub && !hub.open;
   ui.fleetOpenHub.hidden = !closed;
   ui.fleetOpenHub.textContent = hub?.removed ? "Add hub"
-    : hub?.port ? `Open hub port ${hub.port}` : "Set up the hub port";
+    : hub?.port ? `Open hub port ${portText(hub.port)}` : "Set up the hub port";
 
   if (hub?.removed) {
     setText(ui.fleetHeadline, "No hub");
@@ -1743,6 +1769,7 @@ function renderInspector() {
     ["Board", row.board != null
       ? `${row.boardName} (0x${row.board.toString(16).padStart(2, "0")})`
       : "Not reported (firmware before 1.1.0-69, taken as Europa for updates)"],
+    ["Last heard by", hubText(row.hub)],
     ["Firmware", row.fw
       ? `${row.fw.version}-${row.fw.build}${outdated ? `, Release/ has ${newest.build}` : newest ? ", up to date" : ""}`
       : "Not reported (tap the tag with a phone)", outdated],
@@ -1789,7 +1816,8 @@ function renderInspector() {
     ui.inspectorRadio.value = String(row.radioPending ?? row.radio ?? 0);
   }
   ui.inspectorRadio.disabled = !row.radioSupported && row.radioPending == null;
-  const hubRadio = state?.airtime?.radio ?? 0;
+  const ownHub = hubOf(row);
+  const hubRadio = ownHub?.airtime?.radio ?? 0;
   const radioNote = row.radioPending != null
     ? "Queued. The tag restarts into it at its next check-in."
     : !row.radioSupported ? "Needs tag firmware 1.1.0-63 or later."
@@ -1832,7 +1860,7 @@ function renderInspector() {
 
   const dump = state?.dump || {};
   const mine = dump.id === inspected;
-  const hubBlind = state?.hub_caps?.dump === false;      // an older hub firmware
+  const hubBlind = ownHub?.caps?.dump === false;         // an older hub firmware
   ui.inspectorRead.disabled = !!dump.active || hubBlind;
   setText(ui.inspectorReadStatus, mine && dump.active
     ? `Read ${dump.have || 0} of ${dump.length} bytes`
@@ -2352,11 +2380,21 @@ function ingest(key, lines) {
 
 function renderPanes() {
   const active = document.activeElement;
+  const listed = new Set((state?.panes || []).map((pane) => pane.key));
+  for (const [key, view] of panes) {
+    if (listed.has(key)) continue;       // an added hub that was removed: a new one may
+    view.root.remove();                  // get the same key, and starts with an empty log
+    panes.delete(key);
+    logs.delete(key);
+    lastSeq.delete(key);
+    cursorState.delete(key);
+    replayed.delete(key);
+  }
   for (const pane of state?.panes || []) {
     const view = panes.get(pane.key) || buildPane(pane);
-    const isHub = pane.key === state.hub;
+    const isHub = isHubPane(pane);
     view.root.hidden = pane.key !== hubsView;
-    setText(view.name, isHub ? `Hub port (${pane.name})` : `Second port (${pane.name})`);
+    setText(view.name, isHub ? `${paneTitle(pane)} (${pane.name})` : `Second port (${pane.name})`);
     if (active !== view.port) view.port.value = pane.port || "";
     if (active !== view.baud) view.baud.value = pane.baud;
     setText(view.openBtn, pane.open ? "Close" : "Open");
@@ -2373,9 +2411,9 @@ function renderPanes() {
 }
 
 // ── hubs: the list, the overview of all of them, and one hub up close ─────────
-// The list on the left holds "All hubs", every hub, then the debug ports. Today the
-// server has one hub (the pane called state.hub) and a second port for a tag on
-// serial; the screen is laid out for several hubs of several kinds.
+// The list on the left holds "All hubs", every hub, then the debug ports. A pane is a hub
+// when the server says so (is_hub); state.hub is the primary one. Each tag belongs to the
+// hub that last heard it.
 const HUBS_VIEW_KEY = "shelfkit-hubs-view";
 const HUB_TAB_KEY = "shelfkit-hub-tab";
 const SETTINGS_TAB_KEY = "shelfkit-settings-tab";
@@ -2385,13 +2423,23 @@ let settingsTab = stored(SETTINGS_TAB_KEY, "general");
 const SHELF_COLOURS = ["#C2410C", "#15803D", "#1D4ED8", "#7E22CE", "#B45309", "#0F766E"];
 
 function isHubPane(pane) {
-  return pane.key === state?.hub;
+  return pane.is_hub ?? pane.key === state?.hub;
 }
+/** A hub's fleet name (from its banner), with the pane's name when two hubs share it. */
 function paneTitle(pane) {
-  return isHubPane(pane) ? "Vusion hub" : "Tag on serial";
+  if (!isHubPane(pane)) return "Tag on serial";
+  if (!pane.title) return pane.added ? pane.name : "ShelfKit hub";
+  const twin = (state?.panes || []).some((other) => other.key !== pane.key
+    && !other.removed && other.title === pane.title);
+  return twin ? `${pane.title} (${pane.name})` : pane.title;
 }
 function paneKind(pane) {
-  return isHubPane(pane) ? "Sub-GHz radio over USB serial" : "Debug port";
+  if (!isHubPane(pane)) return "Debug port";
+  return pane.radio_text ? `Hub · ${pane.radio_text}` : "Hub";
+}
+/** The tags that check in through one hub. */
+function rowsOf(pane, rows) {
+  return rows.filter((row) => hubOf(row)?.key === pane.key);
 }
 /** Panes the Hubs screen lists: the hub unless removed, the tag port unless Settings hides it. */
 function listedPanes() {
@@ -2433,9 +2481,11 @@ const addUi = {
 
 /** The detected ports as a pick list; a port the other pane holds is shown but disabled. */
 function renderAddHubPorts() {
-  const key = addUi.key ?? hubPane()?.key;
+  const key = addUi.key;
   const taken = new Set((state?.panes || [])
-    .filter((pane) => pane.key !== key && !pane.removed && pane.port)
+    .filter((pane) => pane.key !== key && !pane.removed && pane.port
+      // to add a hub, a port that is only written down for a debug port is free to take
+      && (addUi.mode !== "add" || pane.open || pane.is_hub))
     .map((pane) => pane.port.toLowerCase()));
   const ports = state?.ports || [];
   if (!ports.length) {
@@ -2448,37 +2498,37 @@ function renderAddHubPorts() {
     Object.assign(radio, { type: "radio", name: "add-hub-port", value: device,
       checked: addUi.port.value === device, disabled: taken.has(device.toLowerCase()) });
     radio.addEventListener("change", () => { addUi.port.value = device; });
-    const text = el("span", null, device);
+    const text = el("span", null, portText(device));
     const sub = el("span", "hint", taken.has(device.toLowerCase())
-      ? "in use by the other port" : description || "");
+      ? "in use by another hub or port" : description || "");
     label.append(radio, text, sub);
     return label;
   }));
 }
 
 function addHub() {
-  const hub = hubPane();
-  if (!hub?.removed) {
-    toast("ShelfKit talks to one hub for now. Remove the current one first.");
-    return;
-  }
-  const free = (state?.ports || []).map(([device]) => device);
-  openPortDialog(hub, "add", free.includes("/dev/serial0") ? "/dev/serial0" : free[0] || "");
+  const used = (state?.panes || []).filter((pane) => !pane.removed && pane.port && (pane.open || pane.is_hub))
+    .map((pane) => pane.port.toLowerCase());
+  const free = (state?.ports || []).filter(([device]) => !used.includes(device.toLowerCase()));
+  const pick = free.find(([device, text]) => device === "/dev/serial0"
+    || /ShelfKit|Juno|Voyager/.test(text)) || free[0];
+  openPortDialog(null, "add", pick ? pick[0] : "");
 }
 
-/** The add-hub dialog, also used to move a listed hub or debug port to another port. */
+/** The add-hub dialog (no pane: the server gives the new hub one), also used to move a
+ *  listed hub or debug port to another port. */
 function openPortDialog(pane, mode, port) {
-  addUi.key = pane.key;
+  addUi.key = pane?.key ?? null;
   addUi.mode = mode;
-  const what = isHubPane(pane) ? "hub" : "debug port";
+  const what = pane && !isHubPane(pane) ? "debug port" : "hub";
   setText(addUi.title, mode === "add" ? "Add hub" : `Change the ${what}'s port`);
   setText(addUi.hint, mode === "add"
     ? "Pick the serial port the hub is connected to. It opens right away."
-    : `Now on ${pane.port || "no port"}. Pick the new one; it opens right away, and the old one is kept if it doesn't.`);
+    : `Now on ${portText(pane.port) || "no port"}. Pick the new one; it opens right away, and the old one is kept if it doesn't.`);
   setText(addUi.ok, mode === "add" ? "Add hub" : "Change port");
   addUi.error.hidden = true;
   addUi.ok.disabled = false;
-  addUi.baud.value = pane.baud || 115200;
+  addUi.baud.value = pane?.baud || 115200;
   addUi.port.value = port;
   renderAddHubPorts();
   addUi.dialog.showModal();
@@ -2496,7 +2546,6 @@ addUi.port.addEventListener("input", () => {
 addUi.cancel.addEventListener("click", () => addUi.dialog.close());
 addUi.form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const key = addUi.key;
   const mode = addUi.mode;
   const port = addUi.port.value.trim();
   if (!port) {
@@ -2507,7 +2556,7 @@ addUi.form.addEventListener("submit", async (event) => {
   addUi.ok.disabled = true;
   setText(addUi.ok, "Opening…");
   try {
-    const response = await fetch(`/api/pane/${key}/${mode === "add" ? "add" : "port"}`, {
+    const response = await fetch(mode === "add" ? "/api/hubs/add" : `/api/pane/${addUi.key}/port`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ port, baud: Number(addUi.baud.value) || undefined }),
@@ -2520,8 +2569,8 @@ addUi.form.addEventListener("submit", async (event) => {
       return;
     }
     addUi.dialog.close();
-    toast(mode === "add" ? `Hub added on ${port}.` : `Now on ${port}.`);
-    pickHubsView(key, "overview");
+    toast(mode === "add" ? `Hub added on ${portText(port)}.` : `Now on ${portText(port)}.`);
+    pickHubsView(result.key || addUi.key, "overview");
   } catch (err) {
     addUi.error.hidden = false;
     setText(addUi.error, `Couldn't ${mode === "add" ? "add the hub" : "change the port"}: ${err.message}`);
@@ -2586,8 +2635,9 @@ function updateHubsItem(button, pane) {
   button.dataset.view = pane.key;
   const health = paneHealth(pane);
   setText(button._name, paneTitle(pane));
-  const tags = isHubPane(pane) ? ` · ${plural((state.tags || []).length, "tag")}` : "";
-  setText(button._sub, `${pane.port || "no port"}${pane.open ? "" : " · closed"}${tags}`);
+  const tags = isHubPane(pane) ? ` · ${plural(pane.tags || 0, "tag")}` : "";
+  const radio = pane.radio_text ? `${pane.radio_text} · ` : "";
+  setText(button._sub, `${radio}${portText(pane.port) || "no port"}${pane.open ? "" : " · closed"}${tags}`);
   setClass(button._dot, `dot ${health.cls}`);
   button._dot.title = health.word;
   button.setAttribute("aria-pressed", String(hubsView === pane.key));
@@ -2613,7 +2663,7 @@ function renderHubsOverview(listed, rows) {
 
   const tiles = [
     ["Hubs connected", String(connected), ` / ${hubs.length}`,
-      hubs.map((pane) => `${paneTitle(pane)} on ${pane.port || "no port"}`).join(", "),
+      hubs.map((pane) => `${paneTitle(pane)} on ${portText(pane.port) || "no port"}`).join(", "),
       connected < hubs.length ? "bad" : ""],
     ["Tags heard", String(heard), ` / ${rows.length}`,
       silent ? `${silent} silent` : "None silent", silent ? "bad" : "ok"],
@@ -2645,9 +2695,11 @@ function renderHubsOverview(listed, rows) {
     const health = paneHealth(pane);
     setText(tr._open, paneTitle(pane));
     setText(tr.cells[1], paneKind(pane));
-    setText(tr.cells[2], pane.port || "–");
-    setText(tr.cells[3], isHubPane(pane) ? String(rows.length) : "–");
-    setText(tr.cells[4], isHubPane(pane) ? String(silent) : "–");
+    const own = rowsOf(pane, rows);
+    setText(tr.cells[2], portText(pane.port) || "–");
+    setText(tr.cells[3], isHubPane(pane) ? String(own.length) : "–");
+    setText(tr.cells[4], isHubPane(pane)
+      ? String(own.filter((row) => row.status === "silent").length) : "–");
     setText(tr._pill, health.word);
     setClass(tr._pill, `pill ${health.cls}`);
   });
@@ -2711,19 +2763,22 @@ function hubRow(label, value, action, onClick) {
   return row;
 }
 
-function renderHubDetail(pane, rows) {
+function renderHubDetail(pane, allRows) {
   const health = paneHealth(pane);
   const hub = isHubPane(pane);
+  const rows = hub ? rowsOf(pane, allRows) : [];
   setText(ui.hubName, paneTitle(pane));
-  setText(ui.hubSub, `${paneKind(pane)} · ${pane.port || "no port"} · ${pane.baud} baud`);
+  setText(ui.hubSub, `${paneKind(pane)} · ${portText(pane.port) || "no port"} · ${pane.baud} baud`);
   if (!ui.hubRemove.classList.contains("armed")) {
     setText(ui.hubRemove, hub ? "Remove hub" : "Remove port");
   }
   setText(ui.hubPill, health.word);
   setClass(ui.hubPill, `pill ${health.cls}`);
 
-  if (!hub && hubTab === "panel") hubTab = "overview";
-  ui.hubTabPanel.hidden = !hub;
+  // one hub draws the tag list on its panel: the primary one, or the first that has a panel
+  const panel = hub && pane.key === (state.display_hub ?? state.hub);
+  if (!panel && hubTab === "panel") hubTab = "overview";
+  ui.hubTabPanel.hidden = !panel;
   for (const button of ui.hubTabs.querySelectorAll("[data-tab]")) {
     button.setAttribute("aria-selected", String(button.dataset.tab === hubTab));
   }
@@ -2734,14 +2789,14 @@ function renderHubDetail(pane, rows) {
 
   const silent = rows.filter((row) => row.status === "silent").length;
   const rowSig = JSON.stringify([pane.key, pane.port, pane.baud, pane.open, pane.status, pane.dtr,
-    pane.lines, hub ? rows.length : 0, silent, heartbeatText(pane),
-    hub ? Math.round(state?.airtime?.percent || 0) : 0, hub ? state?.airtime?.armed || 0 : 0]);
+    pane.lines, rows.length, silent, heartbeatText(pane),
+    Math.round(pane.airtime?.percent || 0), pane.airtime?.armed || 0]);
   if (signatures.hubRows !== rowSig) {
     signatures.hubRows = rowSig;
     const open = () => pickHubsView(pane.key, "console");
     const list = [
       hubRow("Connection",
-        `USB serial on ${pane.port || "no port yet"} at ${pane.baud} baud · ${pane.status}${heartbeatText(pane)}`,
+        `USB serial on ${portText(pane.port) || "no port yet"} at ${pane.baud} baud · ${pane.status}${heartbeatText(pane)}`,
         pane.open ? "Close" : "Open",
         () => command(pane.key, pane.open ? "close" : "open", { port: pane.port, baud: pane.baud })),
     ];
@@ -2754,7 +2809,7 @@ function renderHubDetail(pane, rows) {
       list.push(hubRow("Tags",
         `${plural(rows.length, "tag")} check in through this hub${silent ? `, ${silent} silent` : ""}`,
         "Show on Fleet", () => { location.hash = "#fleet"; }));
-      const air = state?.airtime;
+      const air = pane.airtime;
       if (air) {
         list.push(hubRow("Radio air time",
           `${air.last_hour_s.toFixed(1)} s sent in the last hour, ${air.percent}% of the ${air.budget_s} s `
@@ -2797,8 +2852,8 @@ function renderHub() {
   if (!picked) renderHubsOverview(listed, rows);
   else renderHubDetail(picked, rows);
 
-  const caps = state?.hub_caps || {};
-  const pane = hubPane();
+  const pane = picked && isHubPane(picked) ? picked : hubPane();
+  const caps = pane?.caps || {};
   setText(ui.hubBanner, caps.banner || (pane?.open
     ? "Waiting for the hub's start-up banner."
     : "Open the hub port to talk to your tags."));
@@ -2829,7 +2884,7 @@ function renderHub() {
   }
   ui.displayStatsInterval.disabled = display.stats === false;
   if (active !== ui.displayRotate) ui.displayRotate.value = String(display.rotate ?? 90);
-  const blind = caps.show === false;
+  const blind = state?.panes?.find((item) => item.key === state.display_hub)?.caps?.show === false;
   ui.displayWarning.hidden = !blind;
   setText(ui.displayWarning, blind
     ? "This hub's firmware can't draw on its panel. Flash shelfkit-galileo-latest.hex to use this."
@@ -2887,18 +2942,19 @@ function renderChrome() {
   setText(ui.status, state.status === "ready" ? "" : state.status);
   ui.status.title = state.status;
 
-  const hub = hubPane();
+  // one closed or silent hub is enough to warn; the text names the first that needs a look
+  const hubs = (state.panes || []).filter((pane) => isHubPane(pane) && !pane.removed);
+  const silent = (pane) => pane.open && pane.heartbeat?.state === "fail";
+  const hub = hubs.find((pane) => !pane.open || silent(pane)) || hubs[0] || hubPane();
   const open = !!hub?.open;
-  const dead = open && hub.heartbeat?.state === "fail";
+  const dead = !!hub && silent(hub);
   ui.linkState.hidden = open && !dead;
   setClass(ui.linkState, `link-state${open && !dead ? "" : " closed"}`);
   setClass(ui.linkMark, `mark ${open && !dead ? "s-online" : "s-alert"}`);
-  ui.hubsAdd.disabled = !hub?.removed;
-  ui.hubsAdd.title = hub?.removed ? "Pick the serial port of a hub and open it"
-    : "ShelfKit talks to one hub for now. Remove this one first to add another.";
   if (addUi.dialog.open) renderAddHubPorts();
-  setText(ui.linkText, hub?.removed ? "No hub" : dead ? "Hub not answering"
-    : open ? `Hub on ${hub.port}` : "Hub port closed");
+  const which = hub && hubs.length > 1 ? paneTitle(hub) : "Hub";
+  setText(ui.linkText, !hubs.length ? "No hub" : dead ? `${which} not answering`
+    : open ? `Hub on ${portText(hub.port)}` : `${which} port closed`);
 
   const waiting = (state.queue || []).filter(
     (job) => job.state === "pending" || job.state === "running").length;
@@ -2986,7 +3042,7 @@ function renderGpio(info) {
   const rows = (info.panes || []).map((pane) => {
     const row = el("fieldset", "gpio-pane");
     row.dataset.pane = pane.name;
-    const legend = el("legend", null, `${pane.name}${pane.port ? ` · ${pane.port}` : " · no port yet"}`);
+    const legend = el("legend", null, `${pane.name}${pane.port ? ` · ${portText(pane.port)}` : " · no port yet"}`);
     const fields = el("div", "setting-fields");
     fields.append(gpioField("Reset GPIO", pane.reset, pane.locked, "reset"),
                   gpioField("BOOT GPIO", pane.boot, pane.locked, "boot"));
@@ -3161,14 +3217,13 @@ function renderFlash() {
     for (const item of ports) {
       const pane = paneOn(item.device);
       const who = pane ? paneTitle(pane) : item.description;
-      const option = el("option", null, who ? `${item.device}  ·  ${who}` : item.device);
+      const option = el("option", null, who ? `${portText(item.device)}  ·  ${who}` : portText(item.device));
       option.value = item.device;
       ui.flashPane.append(option);
     }
     // keep the pick; else the debug port, else the first port that isn't the hub's
-    const hubPort = panes.find((pane) => pane.key === state.hub)?.port;
-    const fallback = panes.find((pane) => pane.key !== state.hub)?.port
-      || ports.find((item) => !samePort(item.device, hubPort))?.device
+    const fallback = panes.find((pane) => !isHubPane(pane))?.port
+      || ports.find((item) => !paneOn(item.device))?.device
       || ports[0]?.device || "";
     ui.flashPane.value = keep && ports.some((item) => item.device === keep) ? keep : fallback;
   }
@@ -3197,12 +3252,12 @@ function renderFlash() {
     warning = "No serial port to flash through. Plug in the adapter.";
     blocked = true;
   } else if (!paneInfo) {
-    warning = `${flashPort} isn't used by a hub. DTR must reach the chip's BOOT pin and RTS its reset.`;
+    warning = `${portText(flashPort)} isn't used by a hub. DTR must reach the chip's BOOT pin and RTS its reset.`;
   } else {
-    warning = `${paneInfo.port} is closed while flashing, then reopened. ` + (paneInfo.gpio
+    warning = `${portText(paneInfo.port)} is closed while flashing, then reopened. ` + (paneInfo.gpio
       ? `BOOT and reset are driven on GPIO pins (${paneInfo.gpio}).`
       : "DTR must reach the chip's BOOT pin and RTS its reset.");
-    if (paneInfo.key === state.hub) warning += " This is the hub's own port, so the hub stops while it runs.";
+    if (isHubPane(paneInfo)) warning += " This is the hub's own port, so the hub stops while it runs.";
   }
   setClass(ui.flashWarning, blocked ? "warning" : "hint");
   ui.flashWarning.replaceChildren(warning);
@@ -3740,7 +3795,7 @@ ui.hubPort.addEventListener("click", changePort);
 ui.hubRemove.addEventListener("click", () => {
   const pane = (state?.panes || []).find((item) => item.key === hubsView);
   if (!pane) return;
-  arm(ui.hubRemove, `Press again to remove ${pane.port || "it"}`, () => removePane(pane));
+  arm(ui.hubRemove, `Press again to remove ${portText(pane.port) || "it"}`, () => removePane(pane));
 });
 ui.hubTabs.addEventListener("click", (event) => {
   const tab = event.target.closest("[data-tab]");

@@ -473,7 +473,7 @@
         <button id="copy-logs" class="quiet" type="button">Copy logs</button>
         <a id="save-log" class="button quiet" href="/api/log" download="shelfkit-log.txt">Save log</a>
         <button id="hubs-add" class="primary" type="button"
-                title="ShelfKit talks to one hub for now. More hubs, and other kinds of hub, come later.">Add hub</button>
+                title="Pick the serial port of a hub and open it. Several hubs can run side by side.">Add hub</button>
       </div>
 
       <div class="hubs">
@@ -1186,7 +1186,7 @@
   <dialog id="add-hub" class="add-hub" aria-labelledby="add-hub-title">
     <form id="add-hub-form" novalidate>
       <h2 id="add-hub-title">Add hub</h2>
-      <p class="hint" id="add-hub-hint">Pick the serial port the hub is connected to. It opens right away.</p>
+      <p class="hint" id="add-hub-hint">Pick the serial port the hub is connected to. It opens right away, next to the hubs you have.</p>
       <div id="add-hub-ports" class="add-hub-ports" role="radiogroup" aria-label="Detected serial ports"></div>
       <div class="setting-fields">
         <label>Port

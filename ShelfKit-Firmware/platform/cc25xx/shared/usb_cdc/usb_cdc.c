@@ -67,7 +67,8 @@ static const uint8_t __code cfg_desc[CFG_LEN] = {
 
 static const uint8_t __code str0[4] = {4, 3, 0x09, 0x04};      /* English (US) */
 static const char __code str_mfr[] = "ShelfKit";
-static const char __code str_prod[] = "ShelfKit hub (CC2531)";
+static const char __code str_prod[] = "ShelfKit Juno (CC2531)";
+static const char __code str_serial_prefix[] = "JUNO-";
 
 /* ── state ────────────────────────────────────────────────────────────── */
 
@@ -81,7 +82,7 @@ uint8_t __xdata usb_cdc_n_reset, usb_cdc_n_setcfg, usb_cdc_n_setup;
 static uint8_t __xdata dtr;
 static uint8_t __xdata line_coding[7] = {0x00, 0xC2, 0x01, 0x00, 0, 0, 8};   /* 115200 8N1 */
 static uint8_t __xdata small[2];
-static uint8_t __xdata str_buf[2 + 2 * 24];
+static uint8_t __xdata str_buf[2 + 2 * 32];
 
 static uint8_t __xdata rx_ring[256];
 static uint8_t __xdata rx_head, rx_tail;
@@ -116,9 +117,10 @@ static uint8_t hexch(uint8_t n)
     return (uint8_t)(n < 10 ? '0' + n : 'A' + n - 10);
 }
 
-/* String descriptor n into str_buf (UTF-16LE). 3 = serial: the chip's IEEE address from
- * the information page (XDATA 0x780C, 8 bytes, LSB first), so every stick gets its own
- * stable COM port. */
+/* String descriptor n into str_buf (UTF-16LE). 3 = serial: "JUNO-" + the chip's IEEE address
+ * from the information page (XDATA 0x780C, 8 bytes, LSB first), e.g. JUNO-00124B001CD4A8B5,
+ * so every stick gets its own stable COM port. Windows caches COM numbers by (VID, PID,
+ * serial): the prefix makes it enumerate a Juno as a fresh device and pick a free port. */
 static uint8_t build_string(uint8_t n)
 {
     uint8_t len = 0, i;
@@ -129,21 +131,26 @@ static uint8_t build_string(uint8_t n)
     else if (n == 2)
         s = str_prod;
     if (s) {
-        while (s[len] && len < 24) {
+        while (s[len] && len < 32) {
             str_buf[2 + 2 * len] = (uint8_t)s[len];
             str_buf[3 + 2 * len] = 0;
             len++;
         }
     } else if (n == 3) {
         const uint8_t __xdata *ieee = (const uint8_t __xdata *)0x780C;
+        for (i = 0; str_serial_prefix[i]; i++) {
+            str_buf[2 + 2 * i] = (uint8_t)str_serial_prefix[i];
+            str_buf[3 + 2 * i] = 0;
+        }
+        len = i;
         for (i = 0; i < 8; i++) {
             uint8_t b = ieee[7 - i];
-            str_buf[2 + 4 * i] = hexch((uint8_t)(b >> 4));
-            str_buf[3 + 4 * i] = 0;
-            str_buf[4 + 4 * i] = hexch((uint8_t)(b & 0x0F));
-            str_buf[5 + 4 * i] = 0;
+            str_buf[2 + 2 * len] = hexch((uint8_t)(b >> 4));
+            str_buf[3 + 2 * len] = 0;
+            str_buf[4 + 2 * len] = hexch((uint8_t)(b & 0x0F));
+            str_buf[5 + 2 * len] = 0;
+            len += 2;
         }
-        len = 16;
     } else {
         return 0;
     }

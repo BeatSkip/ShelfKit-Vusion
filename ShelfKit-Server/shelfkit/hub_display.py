@@ -269,12 +269,13 @@ class HubDisplay:
         if now - self.last_push < config["min_interval_s"]:
             return False
         app = self.app
-        if app.hub_capabilities().get("show") is False:
+        key = app.display_key()
+        if app.hub_capabilities(key=key).get("show") is False:
             # a hub built without its panel (HUB_DISPLAY 0, banner show=0): leave it alone
             # instead of pinging it and dropping every pre-arm once a minute
             if self.last_result != NO_PANEL:
                 self._result(NO_PANEL)
-                app.note(app.hub_key(), f"# hub display: {NO_PANEL}")
+                app.note(key, f"# hub display: {NO_PANEL}")
             return False
         with app.lock:      # claim the hub: nothing else may talk to it while it refreshes
             if (app.sending or app.dump.get("active") or app.display_busy
@@ -301,5 +302,5 @@ class HubDisplay:
                 self.shown = ids
                 self.last_drawn = time.time()
         self._result(f"drawn {len(ids)} tag(s)" if ok else f"not drawn: {why}")
-        app.note(app.hub_key(), f"# hub display: {self.last_result}")
+        app.note(key, f"# hub display: {self.last_result}")
         return ok

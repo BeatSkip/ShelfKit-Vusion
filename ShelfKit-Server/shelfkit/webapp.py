@@ -43,6 +43,9 @@ long-lived poll connection per browser tab. The API is small and boring:
     POST /api/pane/<key>/toggle    {"line": "dtr"}
     POST /api/pane/<key>/remove    close it, forget its port and GPIO pins (kept across restarts)
     POST /api/pane/<key>/add       {"port": "/dev/serial0", "baud": 115200} add it there and open
+                                   (a key that does not exist yet makes a hub pane with that key)
+    POST /api/hubs/add             {"port": "COM5", "baud": 115200, "name": ""} add another hub;
+                                   answers with its pane "key"
     POST /api/pane/<key>/port      {"port": "COM5", "baud": 115200} move a listed pane to that port
     POST /api/pane/<key>/reset     one 100 ms RTS pulse
     POST /api/pane/<key>/send      {"text": "P", "hex": false, "eol": "lf"|"cr"|"crlf"|"none"}
@@ -507,14 +510,24 @@ class Handler(BaseHTTPRequestHandler):
                 wanted = str(body.get("id") or "")
                 result = self.app.enqueue("id", addr, f"set id {wanted}", id=wanted)
                 return self._json({"result": result, "state": self.app.state()})
+            if path == "/api/hubs/add":
+                return self._pane_result(self.app.add_hub(
+                    body.get("port"), body.get("baud"), body.get("name")))
             if len(parts) == 4 and parts[1] == "pane":
                 return self._pane_command(parts[2], parts[3], body)
         except Exception as exc:  # noqa: BLE001 - a bad request must not kill the server
             return self._error(f"{type(exc).__name__}: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
         return self._error(f"no such path {path}", HTTPStatus.NOT_FOUND)
 
+    def _pane_result(self, result: dict) -> None:
+        self._json({**result, "state": self.app.state()},
+                   HTTPStatus.OK if result["ok"] else HTTPStatus.CONFLICT)
+
     def _pane_command(self, key: str, action: str, body: dict) -> None:
         if key not in self.app.panes:
+            if action == "add":
+                return self._pane_result(self.app.add_hub(
+                    body.get("port"), body.get("baud"), body.get("name"), key=key))
             return self._error(f"no pane {key}", HTTPStatus.NOT_FOUND)
         if action == "open":
             self.app.open_pane(key, body.get("port"), body.get("baud"))
@@ -527,8 +540,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.app.add_pane(key, body.get("port"), body.get("baud"))
             else:
                 result = self.app.change_port(key, body.get("port"), body.get("baud"))
-            return self._json({**result, "state": self.app.state()},
-                              HTTPStatus.OK if result["ok"] else HTTPStatus.CONFLICT)
+            return self._pane_result(result)
         elif action == "clear":
             self.app.clear_pane(key)
         elif action == "heartbeat":

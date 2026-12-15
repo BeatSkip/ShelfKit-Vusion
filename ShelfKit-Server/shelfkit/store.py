@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 MAX_EVENTS = 5000      # keep the newest N; the Logs screen never shows more
 MAX_BITMAPS = 64       # content store ceiling (each row ~15 KB of blobs)
 
@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS tags (
     rail_off    INTEGER,               -- power mode the tag acknowledged (SM_OP_SET_RAIL): 1 = battery saver
     radio       INTEGER,               -- radio profile the tag stores (SM_OP_SET_RADIO / its poll)
     board       INTEGER,               -- board id it reports (shelfboard.h, poll byte 23, 1.1.0-69)
+    hub_pane    TEXT,                  -- key of the pane (hub) that last heard it
     created_at  REAL NOT NULL
 );
 
@@ -188,6 +189,8 @@ class Store:
                         self._db.execute(f"ALTER TABLE voltage ADD COLUMN {column}")
             if version <= 11:
                 added.append("board INTEGER")
+            if version <= 12:
+                added.append("hub_pane TEXT")
             for column in added:
                 if column.split()[0] not in have:
                     self._db.execute(f"ALTER TABLE tags ADD COLUMN {column}")
@@ -341,9 +344,9 @@ class Store:
 
     def update_tag(self, hex_id: str, **fields) -> dict | None:
         """Set editable tag fields: alias, notes, grid_row, grid_col, battery, last_status, poll_s,
-        nfc_url, nfc_at, rail_off, radio, board."""
+        nfc_url, nfc_at, rail_off, radio, board, hub_pane."""
         allowed = {"alias", "notes", "grid_row", "grid_col", "battery", "last_status", "poll_s",
-                   "nfc_url", "nfc_at", "rail_off", "radio", "board"}
+                   "nfc_url", "nfc_at", "rail_off", "radio", "board", "hub_pane"}
         sets = {k: v for k, v in fields.items() if k in allowed}
         with self._lock:
             self._ensure_tag(hex_id, time.time())
@@ -355,6 +358,12 @@ class Store:
                 self._db.commit()
             row = self._db.execute("SELECT * FROM tags WHERE hex_id=?", (hex_id,)).fetchone()
         return dict(row) if row else None
+
+    def forget_hub(self, pane_key: str) -> None:
+        """A hub was removed: no tag is routed to it any more."""
+        with self._lock:
+            self._db.execute("UPDATE tags SET hub_pane=NULL WHERE hub_pane=?", (pane_key,))
+            self._db.commit()
 
     def rename_tag(self, old_hex: str, new_hex: str) -> bool:
         """Move a tag's row to another id (identity assignment).

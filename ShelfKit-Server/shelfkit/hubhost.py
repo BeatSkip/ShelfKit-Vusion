@@ -301,11 +301,11 @@ class Hub:
     def __init__(self, port):
         # DTR (boot pin) and RTS (reset) low, so opening the port does not reset the hub
         self.ser = serial.Serial()
-        self.ser.port, self.ser.baudrate, self.ser.timeout = port, BAUD, 0.2
         try:
-            from .serial_link import _set_line
+            from .serial_link import _set_line, resolve_port
         except ImportError:         # run as a script next to serial_link.py
-            from serial_link import _set_line
+            from serial_link import _set_line, resolve_port
+        self.ser.port, self.ser.baudrate, self.ser.timeout = resolve_port(port), BAUD, 0.2
         _set_line(self.ser, "dtr", False)
         _set_line(self.ser, "rts", False)
         self.ser.open()

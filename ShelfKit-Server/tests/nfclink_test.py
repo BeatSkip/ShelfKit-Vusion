@@ -106,7 +106,7 @@ def fake_app(tag: FakeTag, base: str = "https://shelf.example.org", local: bool 
     events = []
     app = types.SimpleNamespace(lock=threading.RLock(), status="", tag_meta={}, store=None,
                                 panes={"hub": pane}, events=events)
-    app.hub_key = lambda: "hub"
+    app.hub_key_for = lambda addr=None: "hub"
     app.tag_page_base = lambda: (base, local)
     app._ping_hub = lambda key, cancel: True
     app._event = lambda kind, who, text: events.append((kind, who, text))

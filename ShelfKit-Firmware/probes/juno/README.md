@@ -50,8 +50,10 @@ Clones mostly copy this layout; if the LEDs stay dark, check `include/shelf_conf
 ## USB
 
 CDC-ACM, VID `0x0451` PID `0x16A8` (TI's CC2531 serial id: Windows 10+ and Linux bind their
-built-in CDC drivers, no .inf needed). The serial number string is the chip's IEEE address,
-so every stick keeps its own COM port name. The baud rate the host sets is ignored. EP0 32 B,
+built-in CDC drivers, no .inf needed). The product string is "ShelfKit Juno (CC2531)". The serial number string is `JUNO-` plus the
+chip's IEEE address (e.g. `JUNO-00124B001CD4A8B5`), so every stick keeps its own COM port name.
+(Windows remembers COM numbers per VID/PID/serial; the prefix makes a Juno enumerate as a fresh
+device, escaping a COM port number a previous firmware or a Bluetooth port already holds.) The baud rate the host sets is ignored. EP0 32 B,
 notification EP2 IN, data EP4 bulk IN/OUT 64 B; polled from the main loop, no USB interrupt.
 Host bytes are only taken from the USB FIFO when the 256-byte ring has room, so a fast host
 is throttled by USB NAKs instead of losing bytes.

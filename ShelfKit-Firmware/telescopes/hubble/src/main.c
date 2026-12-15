@@ -242,7 +242,7 @@ static void print_info(void)
 {
     static const __code uint16_t pga_mv[4] = { 40u, 80u, 160u, 320u };
 
-    usb_cdc_puts("# ShelfKit Power Meter fw=");
+    usb_cdc_puts("# ShelfKit Hubble Power Meter fw=");
     put_u32(shelf_fw_info[SHELF_FW_INFO_MAJOR]);
     usb_cdc_putc('.');
     put_u32(shelf_fw_info[SHELF_FW_INFO_MINOR]);
@@ -614,14 +614,14 @@ static void handle_command(const __xdata char *line)
     case 'P':
         if (word_eq(p, "FAST")) {
             g_cfg.brng = INA219_BRNG_16V;
-            g_cfg.pga = INA219_PGA_80MV;
+            g_cfg.pga = INA219_PGA_320MV;
             g_cfg.adc = INA219_ADC_10BIT;
             g_cfg.shunt_only = 0;
             g_period_ms = 0;
             apply_ina_and_report();
         } else if (word_eq(p, "NORMAL")) {
             g_cfg.brng = INA219_BRNG_16V;
-            g_cfg.pga = INA219_PGA_80MV;
+            g_cfg.pga = INA219_PGA_320MV;
             g_cfg.adc = INA219_ADC_12BIT;
             g_cfg.shunt_only = 0;
             g_period_ms = 10;
@@ -712,11 +712,11 @@ void main(void)
     usb_cdc_init();
     EA = 1;
 
-    /* Default INA219 setup: 16 V range, +/-80 mV PGA (headroom for 55 mA TX on 1R shunt),
-     * 12-bit 532 us conversions, shunt+bus continuous */
+    /* Default INA219 setup: 16 V range, +/-320 mV PGA (+/-32 mA headroom on 10R shunt,
+     * still 1.0 uA/LSB resolution), 12-bit 532 us conversions, shunt+bus continuous */
     g_cfg.addr = INA219_DEFAULT_ADDR;
     g_cfg.brng = INA219_BRNG_16V;
-    g_cfg.pga = INA219_PGA_80MV;
+    g_cfg.pga = INA219_PGA_320MV;
     g_cfg.adc = INA219_ADC_12BIT;
     g_cfg.shunt_only = 0;
     g_cfg.shunt_mohm = INA219_DEFAULT_SHUNT_MOHM;

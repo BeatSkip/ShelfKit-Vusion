@@ -91,8 +91,8 @@ static const __code uint8_t cfg_desc[CFG_DESC_LEN] = {
 
 static const __code uint8_t str_lang[4] = { 4, 0x03, 0x09, 0x04 };  /* en-US */
 static const __code char str_mfr[]  = "ShelfKit";
-static const __code char str_prod[] = "ShelfKit Power Meter";
-static const __code char str_ser[]  = "SKPM-CH552T";
+static const __code char str_prod[] = "ShelfKit Hubble (INA219)";
+static const __code char str_ser[]  = "HUBBLE-CH552T";
 
 /* ── Driver state ─────────────────────────────────────────────────────── */
 

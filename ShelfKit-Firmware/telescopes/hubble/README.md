@@ -53,6 +53,7 @@ For an Axsem tag (~2–20 µA target sleep floor, ~10–30 mA EPD refresh, **~55
 | `1.0 Ω` | 10 µA / LSB | 80 mA | 320 mA | 55 mV | General MCU profiling + spotting 30–300 µA leaks |
 | `2.2 Ω` | 4.5 µA / LSB | 36 mA | 145 mA | 121 mV | Safe single-resistor compromise with room for future 100 mA+ boards |
 | **`4.7 Ω` (or `5 Ω`)** | **2.1 µA / LSB** | 17 mA | **68 mA** | **259 mV** | **Best single fixed resistor for Axsem**: captures 55 mA TX peaks without clipping (`G 3`) AND resolves sleep down to ~2 µA (use `TARE` first!) |
+| **`10 Ω`** *(firmware default)* | **1.0 µA / LSB** | 8 mA | **32 mA** | 100–250 mV @ 10–25 mA | **Best single fixed resistor for Ganymede (EFR32FG22)**: captures ~10 mA TX + ~25 mA EPD peaks without clipping (`G 3` default) AND resolves EM2 sleep down to ~1 µA |
 | `1 Ω + 10 Ω` (jumper/switch) | 10 µA / 0.9 µA | — | 320 mA / 29 mA | 55 mV / cap | Dual-range bench jig: close switch (`R 1000`) for TX/EPD waveforms, open switch (`R 11000` + ≥470 µF across DUT) for sub-2 µA sleep floor |
 
 Because the INA219 has ±10 µV typical (±100 µV max) input offset voltage, run `TARE` with the DUT
@@ -75,11 +76,15 @@ Output lands in `Release/shelfkit-hubble-latest.hex` (with its `.map` beside it)
 The CH552T has a factory ROM USB bootloader at `0x3800` (the top 2 KB of the 16 KB flash; the
 board file caps application code at 14336 bytes so the bootloader is never overwritten).
 
-- **First flash**: hold `P3.6` (`UDP` / BOOT button) pulled high to 3.3 V while plugging in USB,
-  then flash `Release/shelfkit-hubble-latest.hex` with **WCHISPTool** (Windows) or
-  **`wchisp`** (`wchisp flash Release/shelfkit-hubble-latest.hex`).
+- **First flash**: hold `P3.6` (`UDP` / BOOT button) pulled high to 3.3 V while plugging in USB
+  (or if the board runs `ch55xduino` on a COM port, open it briefly at 1200 baud with DTR=0 to
+  enter the ROM bootloader `VID_4348&PID_55E0`), then flash `Release/shelfkit-hubble-latest.hex`
+  with **WCHISPTool** (Windows), **`wchisp`** (`wchisp flash Release/shelfkit-hubble-latest.hex`),
+  or **`ch55xtool`** (requires the WinUSB driver bound to `4348:55E0` via Zadig on Windows).
 - **Subsequent flashes**: send `BOOT` over the power meter's COM port to jump straight into the
   ROM USB bootloader without touching any button or jumper.
+- **USB identity**: enumerates as `VID_CAFE&PID_4013`, serial `HUBBLE-CH552T`, product string
+  `ShelfKit Hubble (INA219)`.
 
 ## USB CDC serial protocol
 

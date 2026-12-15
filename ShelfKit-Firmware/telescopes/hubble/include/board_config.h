@@ -63,10 +63,10 @@
 #define INA219_DEFAULT_ADDR 0x40
 #endif
 
-/* Default shunt resistance in milliohms: 100 mOhm ("R100") on stock INA219 boards.
- * Change at runtime with "R <mohm>", e.g. "R 1000" for a 1 Ohm shunt (10 uA/LSB). */
+/* Default shunt resistance in milliohms: 10000 mOhm (10 Ohm = 1.0 uA/LSB on Hubble).
+ * Change at runtime with "R <mohm>", e.g. "R 4700" for 4.7 Ohm or "R 1000" for 1 Ohm. */
 #ifndef INA219_DEFAULT_SHUNT_MOHM
-#define INA219_DEFAULT_SHUNT_MOHM 100UL
+#define INA219_DEFAULT_SHUNT_MOHM 10000UL
 #endif
 
 /* Default streaming period in milliseconds when "S" is sent without an argument.

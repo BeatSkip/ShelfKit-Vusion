@@ -299,13 +299,10 @@ class Flasher:
             # own port has to wait for the hub to be idle.
             on_hub = False
             if method == "serial":
-                hub = app.panes.get(app.hub_key())
-                on_hub = hub is not None and (
-                    (pane is not None and pane.key == hub.key)
-                    or same_port(spec.port, hub.spec.port))
-            hub_busy = (app.sending or app.display_busy or app.dump.get("active")
-                        or any(job["state"] == "running" for job in app.queue))
-            if on_hub and hub_busy:
+                on_hub = any((pane is not None and pane.key == key)
+                             or same_port(spec.port, app.panes[key].spec.port)
+                             for key in app.hub_keys())
+            if on_hub and app._transfer_running():
                 return {"ok": False,
                         "error": "The hub is busy with a transfer on this port. Wait for it, "
                                  "or flash through the other port."}

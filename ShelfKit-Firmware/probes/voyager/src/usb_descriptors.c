@@ -54,9 +54,9 @@ static const uint8_t desc_config[] = {
 
 static const char *const strings[] = {
     [STR_MANUF] = "ShelfKit",
-    [STR_PRODUCT] = "ShelfKit RP2350 hub",
-    [STR_CDC0] = "ShelfKit 2.4 GHz hub (CC2500)",
-    [STR_CDC1] = "ShelfKit sub-GHz sniffer (CC1101)",
+    [STR_PRODUCT] = "ShelfKit Voyager (RP2350)",
+    [STR_CDC0] = "Voyager 2.4 GHz hub (CC2500)",
+    [STR_CDC1] = "Voyager sub-GHz sniffer (CC1101)",
 };
 
 uint8_t const *tud_descriptor_device_cb(void)
