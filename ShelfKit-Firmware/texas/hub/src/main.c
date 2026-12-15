@@ -29,6 +29,7 @@
 #include "sl_cc.h"
 #include "shelfmsg.h"
 #include "shelfver.h"
+#include "shelfboard.h"
 #include "shelf_config.h"
 #ifdef CC253X
 #include "usb_cdc.h"
@@ -162,6 +163,10 @@ static void log_rx(const struct sl_rx __xdata *rx)
             log_puts("/");
             log_dec((uint16_t)rx->payload[SM_POLL_IMG_DS_LO] |
                     ((uint16_t)rx->payload[SM_POLL_IMG_DS_HI] << 8));
+        }
+        if (rx->len >= SM_POLL_EXT5_LEN) {
+            log_puts(" board=");
+            log_hex8(rx->payload[SM_POLL_BOARD]);
         }
     }
     log_nl();
@@ -321,7 +326,9 @@ static void log_banner(void)
     log_hex16(SHELF_NODE_ID);
     log_puts(" net ");
     log_hex8(SHELF_NET_ID);
-    log_puts(" dump=1 batch=1 show=0 led=");
+    log_puts(" dump=1 batch=1 show=0 board=");
+    log_hex8(SHELF_BOARD_ID);
+    log_puts(" led=");
     log_dec(hub_led);
     log_puts(" radio=" CC_RF_NAME " ch=");
     log_dec(CC_RF_CHANNEL);

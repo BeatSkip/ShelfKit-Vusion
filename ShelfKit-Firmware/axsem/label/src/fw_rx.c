@@ -17,6 +17,12 @@
  *
  * There is no data buffer: chunks are written straight through to the flash and
  * folded into the CRC as they arrive.
+ *
+ * END also commits only an image built for this board: its bytes must contain the board
+ * marker of shelfboard.h ('S' 'K' 'B' 'D', id, id ^ 0xFF) with this tag's SHELF_BOARD_ID.
+ * The marker is matched in the bytes themselves, as they arrive (a multicast image when
+ * END re-reads it from flash for the CRC), so a server that picked the wrong file cannot
+ * talk the tag into it. Images built before 1.1.0-69 have no marker and are refused too.
  */
 
 #include <libmf.h>
@@ -29,6 +35,7 @@
 #include "shelf_id.h"
 #include "shelflink.h"
 #include "shelfmsg.h"
+#include "shelfboard.h"
 #include "shelfota.h"
 #include "spi.h"
 #include "shelf_config.h"
@@ -97,6 +104,42 @@ static void cpu_reset(void)
     PCON |= 0x10;
     for (;;)
         ;                       /* the reset takes effect here */
+}
+
+/* The board marker, matched across chunk boundaries: bd_state 0..3 = that many magic bytes
+ * seen, 4 = id next, 5 = check byte next, 6 = this board's marker found. The magic is
+ * compared XORed with 0x20, so this code does not hold the plain bytes 'SKBD' itself. */
+static uint8_t __xdata bd_state;
+static uint8_t __xdata bd_id;
+
+static void board_scan(const uint8_t __xdata *p, uint8_t len)
+{
+    uint8_t c, want;
+
+    while (len--) {
+        c = *p++;
+        if (bd_state >= 6)
+            return;
+        if (bd_state == 4) {
+            bd_id = c;
+            bd_state = 5;
+            continue;
+        }
+        if (bd_state == 5) {
+            bd_state = (c == (uint8_t)~bd_id && bd_id == SHELF_BOARD_ID) ? 6 : 0;
+            continue;
+        }
+        switch (bd_state) {
+        case 0:  want = 's'; break;         /* 'S' ^ 0x20 */
+        case 1:  want = 'k'; break;
+        case 2:  want = 'b'; break;
+        default: want = 'd'; break;
+        }
+        if ((uint8_t)(c ^ 0x20) == want)
+            bd_state++;
+        else
+            bd_state = ((uint8_t)(c ^ 0x20) == 's') ? 1 : 0;
+    }
 }
 
 static void abort_transfer(void)
@@ -275,10 +318,12 @@ static uint8_t mc_verify(void)
     spi_init();
     extflash_release_powerdown();
     crc_calc = OTA_CRC_INIT;
+    bd_state = 0;
     for (off = 0; off < total; off = (uint16_t)(off + n)) {
         n = (uint8_t)((total - off > 64u) ? 64u : (total - off));
         extflash_read(OTA_IMAGE_ADDR + off, mc_frame, n);
         crc_calc = ota_crc16(mc_frame, n, crc_calc);
+        board_scan(mc_frame, n);
     }
     mc = 0;
     active = 1;
@@ -313,6 +358,7 @@ static void on_begin(void)
 
     crc_calc = OTA_CRC_INIT;
     got = 0;
+    bd_state = 0;
     active = 1;
 }
 
@@ -340,6 +386,7 @@ static void on_chunk(void)
         return;
     }
     crc_calc = ota_crc16(msg + SM_FW_HDR, n, crc_calc);
+    board_scan(msg + SM_FW_HDR, n);
     got += n;
 }
 
@@ -366,6 +413,12 @@ static void on_end(void)
         log_puts("/");
         log_hex16(crc_want);
         log_nl();
+        abort_transfer();
+        return;
+    }
+
+    if (bd_state != 6) {
+        log_puts("fw wrong board\r\n");     /* no marker for this board in the image */
         abort_transfer();
         return;
     }

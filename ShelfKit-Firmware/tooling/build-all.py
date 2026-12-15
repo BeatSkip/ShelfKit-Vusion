@@ -113,7 +113,7 @@ RELEASE = {"axsem/label": "shelfkit-axsem", "axsem/hub": "shelfkit-axsem-hub",
 # The fleet names (Documentation/fleet/README.md): one moon per tag firmware, a probe per hub
 FLEET_NAMES = {"europa": "axsem", "io": "texas", "ganymede": "silabs", "saturn": "solum",
                "galileo": "axsem-hub", "juno": "texas-hub-cc2531", "voyager": "rp2350-hub",
-               "hubble": "power-meter"}
+               "hubble": "power-meter", "mariner": "texas-hub"}
 ALIASES = {"vusion": "axsem", "hub": "axsem-hub",           # the names before 2026-11-20
            **FLEET_NAMES,
            **{folder: name for name, folder in TARGETS.items()}}
@@ -324,16 +324,64 @@ def find_marker(cells: dict[int, int]) -> tuple[int, int, int, int] | None:
     return None
 
 
+BOARD_HEADER = FIRMWARE / "common" / "shelflink" / "inc" / "shelfboard.h"
+
+
+def board_ids() -> dict[str, int]:
+    """SHELF_BOARD_<NAME> -> id, read from shelfboard.h (the one list of board ids)."""
+    text = BOARD_HEADER.read_text(encoding="utf-8")
+    return {m.group(1): int(m.group(2), 16)
+            for m in re.finditer(r"#define\s+(SHELF_BOARD_\w+)\s+0x([0-9A-Fa-f]{2})\b", text)}
+
+
+def expected_board(folder: str) -> int | None:
+    """The board id a target declares (SHELF_BOARD_ID in its project), or None."""
+    root = FIRMWARE / folder
+    text = ""
+    for name in ("sdcc-project.json", "gcc-project.json", "CMakeLists.txt"):
+        if (root / name).is_file():
+            text = (root / name).read_text(encoding="utf-8")
+            break
+    found = re.search(r"SHELF_BOARD_ID=(SHELF_BOARD_\w+|0x[0-9A-Fa-f]{2})", text)
+    if not found:
+        return None
+    value = found.group(1)
+    return int(value, 16) if value.startswith("0x") else board_ids().get(value)
+
+
+def find_board(cells: dict[int, int]) -> int | None:
+    """The board id marker (shelfboard.h): 'SKBD', id, id ^ 0xFF. None when absent."""
+    magic = b"SKBD"
+    for start in sorted(cells):
+        if cells.get(start) != magic[0]:
+            continue
+        got = [cells.get(start + i) for i in range(6)]
+        if None in got:
+            continue
+        raw = bytes(got)
+        if raw[:4] == magic and raw[4] ^ raw[5] == 0xFF:
+            return raw[4]
+    return None
+
+
 def verify_stamp(rows: list[dict], version: dict) -> bool:
-    """Every tag/hub image must carry exactly the numbers this run stamped."""
+    """Every tag/hub image must carry exactly the numbers this run stamped, and the board id
+    its project declares."""
     wanted = (version["major"], version["minor"], version["patch"], version["build"])
     good = True
     for row in rows:
         if row["target"] == AXSEM_BOOT:
             continue                    # it has no version of its own
-        found = find_marker(read_hex(row["hex"]))
+        cells = read_hex(row["hex"])
+        found = find_marker(cells)
         if found != wanted:
             print(f"\n!!! {row['hex'].name}: version marker is {found}, expected {wanted}")
+            good = False
+        board, want_board = find_board(cells), expected_board(row["target"])
+        if want_board is None or board != want_board:
+            print(f"\n!!! {row['hex'].name}: board id marker is "
+                  f"{'none' if board is None else f'0x{board:02X}'}, the project declares "
+                  f"{'none' if want_board is None else f'0x{want_board:02X}'} (SHELF_BOARD_ID)")
             good = False
     return good
 
@@ -796,7 +844,7 @@ def main(argv: list[str] | None = None) -> int:
     results = [build_target(folder, out_dir, args.version, args.clean, stamp, args.define) for folder in chosen]
     if not verify_stamp(results, stamped):
         return 1
-    print("  version marker in the images: ok")
+    print("  version and board id markers in the images: ok")
     if args.no_record:
         print(f"  --no-record: {display(VERSION_FILE)} and {display(BUILD_LOG)} not updated, "
               f"the next build is {version_text(stamped)} again - do not flash this one")

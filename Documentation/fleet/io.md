@@ -3,6 +3,7 @@
 | | |
 |---|---|
 | **Name** | Io (Jupiter = SES-imagotag) |
+| **Board ID** | `0x12` (`texas/label` and `texas/g1probe`) |
 | **Kind** | tag |
 | **Model** | G1 4.4" BWR, PCB RFRTx006H |
 | **MCU** | TI CC2510F32 (8051, 32 KB flash, 4 KB RAM) for the radio, plus an NXP LPC1114F/302 display co-processor with its own MX25V8006E flash. The CC2510 never touches the panel. |

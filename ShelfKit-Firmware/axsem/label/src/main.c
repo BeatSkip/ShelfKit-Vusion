@@ -19,6 +19,7 @@
 #include "shelflink.h"
 #include "shelfmsg.h"
 #include "shelfver.h"
+#include "shelfboard.h"
 #include "shelf_config.h"
 #include "fw_rx.h"
 #include "img_rx.h"
@@ -33,7 +34,7 @@
 #include <libmfadc.h>
 
 static struct wtimer_desc __xdata poll_timer;
-static uint8_t __xdata poll_payload[SM_POLL_EXT4_LEN];
+static uint8_t __xdata poll_payload[SM_POLL_EXT5_LEN];
 static uint8_t __xdata poll_len;
 /* the poll for a tap carries the firmware version and the power figures; it stays set until
  * one such poll was acknowledged, so the 5 s follow-up repeats it if the first was lost */
@@ -587,7 +588,8 @@ static void poll_cb(struct wtimer_desc __xdata *desc)
         poll_payload[SM_POLL_SAG] = vdd_sag;
         poll_payload[SM_POLL_TEMP] = die_temp();
         poll_payload[SM_POLL_EPD_SAG] = shelf_epd_sag;
-        poll_len = SM_POLL_EXT4_LEN;
+        poll_payload[SM_POLL_BOARD] = SHELF_BOARD_ID;
+        poll_len = SM_POLL_EXT5_LEN;
     }
     if (sl_send(SL_NODE_HUB, SL_T_POLL, poll_payload, poll_len) != SL_OK) {
         log_puts("poll skipped, previous still in flight\r\n");

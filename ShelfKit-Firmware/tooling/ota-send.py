@@ -53,12 +53,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chunk", type=int, default=SM_FW_CHUNK,
                         help=f"bytes per frame (max {SM_FW_CHUNK}, default {SM_FW_CHUNK})")
     parser.add_argument("--dry-run", action="store_true", help="parse and checksum only")
+    parser.add_argument("--board", default="11",
+                        help="the tag's board id in hex (shelfboard.h, default 11 = Europa)")
     args = parser.parse_args(argv)
 
     try:
         image, entry = firmware.check_image(args.image)
     except firmware.ImageError as exc:
         raise SystemExit(str(exc))
+    wrong = firmware.check_board(image, int(args.board, 16))
+    if wrong:
+        raise SystemExit(wrong)
 
     crc = crc16(image)
     chunk = max(1, min(args.chunk, SM_FW_CHUNK))

@@ -3,6 +3,7 @@
 | | |
 |---|---|
 | **Name** | Voyager (probe) |
+| **Board ID** | `0xA3` |
 | **Kind** | hub |
 | **Model** | Raspberry Pi Pico 2 (RP2350), a CC2500 module on SPI0 and a CC1101 module (868 MHz version) on SPI1 |
 | **MCU** | RP2350 (Cortex-M33, Pico SDK 2.x) |

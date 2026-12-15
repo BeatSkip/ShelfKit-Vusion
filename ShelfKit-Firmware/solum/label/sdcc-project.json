@@ -10,7 +10,7 @@
     "../../common/shelflink",
     "../../common/shelflink/inc"
   ],
-  "defines": [],
+  "defines": ["SHELF_BOARD_ID=SHELF_BOARD_SATURN"],
   "libraries": [],
   "build": {
     "output_dir": "build",

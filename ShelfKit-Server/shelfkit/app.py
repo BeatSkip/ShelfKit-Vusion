@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import hubhost, prefs as prefs_mod
+from .firmware import board_name as firmware_board_name
 from .flasher import Flasher, axsdb_problem, resolve_axsdb, same_port
 from .gpio_config import GpioConfig
 from .hub_display import HubDisplay
@@ -105,6 +106,7 @@ VDD_SETTLE_UP_S = 1800      # readings this soon after a reset are still recover
 VDD_SETTLE_PUSH_S = 600     # ... and this soon after a transfer
 VDD_MEDIAN_N = 7            # settled readings the shown level is the median of
 # seconds since the tag's boot, as the hub prints it: up=2760s (16 bits: wraps after 18 h)
+RE_POLL_BOARD = re.compile(r"\bboard=([0-9a-fA-F]{2})\b")   # shelfboard.h id, 1.1.0-69
 RE_POLL_UP = re.compile(r"\bup=(\d+)s\b")
 # the tag's last panel refresh since boot (1.1.0-51+, tap polls): img=<result>/<0.1 s>,
 # result 1 = done, 0 = the panel never reacted, 2 = still busy when the wait ran out
@@ -424,6 +426,7 @@ class App:
                 "nfc_url": row.get("nfc_url"),
                 "rail_off": row.get("rail_off"),
                 "radio": row.get("radio"),
+                "board": row.get("board"),
             }
         threading.Thread(target=self._restore_label_thumbs, name="restore-thumbs",
                          daemon=True).start()
@@ -827,6 +830,7 @@ class App:
         fw_store = None
         volt_store = None
         radio_store = None
+        board_store = None
         tap = None
         with self.lock:
             pane = self.panes.get(key)
@@ -909,6 +913,14 @@ class App:
                     meta["radio"] = profile
                     meta["rail_off"] = rail_off
                     meta["radio_fallback"] = bool(flags & SM_PF_FALLBACK)
+                board = RE_POLL_BOARD.search(text)
+                if board:
+                    meta = self.tag_meta.setdefault(addr, {"alias": None, "notes": None,
+                                                           "row": None, "col": None})
+                    board_id = int(board.group(1), 16)
+                    if meta.get("board") != board_id:
+                        board_store = (f"{addr:04X}", board_id)
+                    meta["board"] = board_id
                 vdd = RE_POLL_VDD.search(text)
                 if vdd:
                     vraw = int(vdd.group(1), 16)
@@ -960,6 +972,8 @@ class App:
                              else f"first report: {now_running}")
         if radio_store is not None and self.store is not None:
             self.store.update_tag(radio_store[0], radio=radio_store[1], rail_off=radio_store[2])
+        if board_store is not None and self.store is not None:
+            self.store.update_tag(board_store[0], board=board_store[1])
         if volt_store is not None and self.store is not None:
             hex_id, vraw, at, load_fields = volt_store
             extra = {}
@@ -1239,6 +1253,9 @@ class App:
                     # and whether it is on its fallback (profile 0) right now
                     "radio": meta.get("radio"),
                     "radio_fallback": meta.get("radio_fallback"),
+                    # the board id it reports (shelfboard.h; None = firmware before 1.1.0-69)
+                    "board": meta.get("board"),
+                    "board_name": firmware_board_name(meta.get("board")),
                     "radio_pending": next(
                         (j["params"].get("profile") for j in reversed(self.queue)
                          if j["addr"] == addr and j["kind"] == "radio"
@@ -1976,6 +1993,7 @@ class App:
                 stat = path.stat()
             except OSError:
                 continue
+            board = firmware.file_board(path)
             found.append({
                 "name": path.name,
                 "path": str(path),
@@ -1983,6 +2001,8 @@ class App:
                 "at": round(stat.st_mtime, 1),
                 "ok": not path.name.count("-full-"),   # a bundle carries the bootloader
                 "build": (firmware.file_info(path) or {}).get("text"),   # version+build stamped in it
+                "board": board,                     # board id stamped in it (None = before ids)
+                "board_name": firmware.board_name(board),
             })
         return found
 
@@ -1999,6 +2019,9 @@ class App:
             image, entry = firmware.check_image(Path(path))
         except firmware.ImageError as exc:
             return {"ok": False, "error": str(exc)}
+        wrong = firmware.check_board(image, (self.tag_meta.get(addr) or {}).get("board"))
+        if wrong:
+            return {"ok": False, "error": wrong}
         key = self.hub_key()
         pane = self.panes.get(key)
         if pane is None:
@@ -2147,6 +2170,9 @@ class App:
             except (TypeError, ValueError):
                 continue
             ok, why = self.mc_supported(addr)
+            if ok:
+                why = firmware.check_board(image, (self.tag_meta.get(addr) or {}).get("board"))
+                ok = why is None
             (targets.append(addr) if ok else skipped.append(f"{addr:04X}: {why}"))
         if not targets:
             return {"ok": False, "error": "no tag can take a multicast update",

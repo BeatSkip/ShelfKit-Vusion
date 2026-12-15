@@ -6,6 +6,7 @@
 | | |
 |---|---|
 | **Name** | <Moon> (<Planet> = <manufacturer>) |
+| **Board ID** | `0xNN` from `common/shelflink/inc/shelfboard.h` |
 | **Kind** | tag / hub / tool |
 | **Model** | label text, model number, PCB marking |
 | **MCU** | part number, core, flash / RAM |

@@ -3,6 +3,7 @@
 | | |
 |---|---|
 | **Name** | Galileo (probe) |
+| **Board ID** | `0xA1` |
 | **Kind** | hub |
 | **Model** | a Europa board (Vusion 2.6" UU340) running hub firmware, on a USB-serial adapter |
 | **MCU** | AX8052F143 (see [europa.md](europa.md)) |

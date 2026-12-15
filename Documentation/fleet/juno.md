@@ -3,6 +3,7 @@
 | | |
 |---|---|
 | **Name** | Juno-1, Juno-2 (probe) |
+| **Board ID** | `0xA2` |
 | **Kind** | hub |
 | **Model** | TI CC2531 USB dongle (CC2531EMK or a clone, the common Zigbee sniffer stick) |
 | **MCU** | CC2531F256: 8051, 32 MHz, 256 KB flash, 8 KB RAM, native USB |

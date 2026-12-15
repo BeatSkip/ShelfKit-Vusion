@@ -24,7 +24,8 @@
   "defines": [
     "SHELF_WAKE_LPXOSC=1",
     "SL_WINDOW",
-    "SL_MAX_PAYLOAD=136"
+    "SL_MAX_PAYLOAD=136",
+    "SHELF_BOARD_ID=SHELF_BOARD_EUROPA"
   ],
   "libraries": [
     "../lib"

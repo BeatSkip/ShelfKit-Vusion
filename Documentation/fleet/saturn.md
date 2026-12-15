@@ -7,6 +7,7 @@ Then split this page into `<moon>.md`.
 | | |
 |---|---|
 | **Name** | Saturn (SoluM); moons not assigned yet |
+| **Board ID** | `0x20` until a model is chosen; moons `0x21`–`0x26` reserved by size |
 | **Kind** | tag family |
 | **Model** | not chosen |
 | **MCU** | Samsung ZBS243 (SEM9110): 8051 + 2.4 GHz 802.15.4 radio, 64 KB flash, 1 KB info page, 256 B IRAM + 8 KB RAM. No public datasheet; everything known comes from reverse engineering (Dmitry Grinberg, OpenEPaperLink) |

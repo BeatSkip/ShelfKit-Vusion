@@ -21,7 +21,7 @@
     "../../common/shelflink",
     "../../common/shelflink/inc"
   ],
-  "defines": ["CC253X", "HUB_BOOT_DIAG"],
+  "defines": ["CC253X", "HUB_BOOT_DIAG", "SHELF_BOARD_ID=SHELF_BOARD_JUNO"],
   "libraries": [],
   "build": {
     "output_dir": "build",

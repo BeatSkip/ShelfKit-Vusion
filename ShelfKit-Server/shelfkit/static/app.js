@@ -573,6 +573,8 @@ function tagRows() {
       railSupported: !!detail.rail_supported,       // its firmware takes the command
       radio: detail.radio ?? null,                  // radio profile it stores (from its poll)
       radioFallback: !!detail.radio_fallback,       // on profile 0 for now: lost the hub
+      board: detail.board ?? null,                  // board id it reports (shelfboard.h)
+      boardName: detail.board_name || null,         // its fleet name, e.g. Europa
       radioPending: detail.radio_pending ?? null,
       radioSupported: !!detail.radio_supported,
       nfcUrl: detail.nfc_url || null,               // what its NFC chip opens, as read back
@@ -1738,6 +1740,9 @@ function renderInspector() {
         row.batteryLoad.temp_c != null ? `${row.batteryLoad.temp_c} °C` : null,
         `${ageText(row.batteryLoad.age)} ago`].filter(Boolean).join(", ")
       : "Not reported (tag firmware 1.1.0-63, hourly)"],
+    ["Board", row.board != null
+      ? `${row.boardName} (0x${row.board.toString(16).padStart(2, "0")})`
+      : "Not reported (firmware before 1.1.0-69, taken as Europa for updates)"],
     ["Firmware", row.fw
       ? `${row.fw.version}-${row.fw.build}${outdated ? `, Release/ has ${newest.build}` : newest ? ", up to date" : ""}`
       : "Not reported (tap the tag with a phone)", outdated],
@@ -1893,7 +1898,8 @@ function fillFirmwareSelect(select, key) {
       select.append(option);
     }
     for (const file of firmwares) {
-      const stamp = file.build ? `, ${file.build}` : "";
+      const stamp = (file.build ? `, ${file.build}` : "")
+        + (file.board_name ? `, ${file.board_name}` : ", no board id");
       const option = el("option", null, `${file.name} (${Math.round(file.size / 1024)} kB${stamp})`);
       option.value = file.path;
       select.append(option);

@@ -24,6 +24,7 @@
 #include "shelflink.h"
 #include "shelfmsg.h"
 #include "shelfver.h"
+#include "shelfboard.h"
 #include "shelf_config.h"
 #include "pwr.h"
 #include "shelfradio.h"
@@ -144,6 +145,11 @@ static void log_rx(const struct sl_rx __xdata *rx)
             log_sdec((int8_t)rx->payload[SM_POLL_TEMP]);
             log_puts(" esag=");
             log_hex8(rx->payload[SM_POLL_EPD_SAG]);
+        }
+        if (rx->len >= SM_POLL_EXT5_LEN) {
+            /* 1.1.0-69: the board type (shelfboard.h) */
+            log_puts(" board=");
+            log_hex8(rx->payload[SM_POLL_BOARD]);
         }
     }
     log_nl();
@@ -540,6 +546,8 @@ static void log_banner(void)
 #if SHELF_HOST_RX_ISR
     log_puts(" fastbaud=460800");
 #endif
+    log_puts(" board=");
+    log_hex8(SHELF_BOARD_ID);
     log_puts(" fw=");
     log_dec(SHELF_FW_MAJOR);
     log_puts(".");

@@ -154,6 +154,64 @@ def check_image(path: Path) -> tuple[bytes, int]:
     return image, (image[1] << 8) | image[2]
 
 
+# ── board identity (common/shelflink/inc/shelfboard.h) ─────────────────────
+# Every firmware image carries 'S' 'K' 'B' 'D', id, id ^ 0xFF; tags from 1.1.0-69 send the
+# same id in poll byte 23 (the hub logs board=hh). Keep this table in step with shelfboard.h
+# and Documentation/fleet/README.md.
+BOARD_MAGIC = b"SKBD"
+BOARD_EUROPA = 0x11
+BOARDS = {
+    0x11: "Europa", 0x12: "Io", 0x13: "Ganymede", 0x14: "Callisto",
+    0x20: "Saturn", 0x21: "Saturn-1.54", 0x22: "Saturn-2.9", 0x23: "Saturn-4.2",
+    0x24: "Saturn-7.4", 0x25: "Saturn-2.2", 0x26: "Saturn-1.6",
+    0xA1: "Galileo", 0xA2: "Juno", 0xA3: "Voyager", 0xA4: "Pioneer", 0xA5: "Mariner",
+    0xE1: "Hubble",
+}
+
+
+def board_name(board: int | None) -> str | None:
+    if board is None:
+        return None
+    return BOARDS.get(board, f"board 0x{board:02X}")
+
+
+def board_info(image: bytes) -> int | None:
+    """The board id stamped into an image, or None for one built before board ids."""
+    start = image.find(BOARD_MAGIC)
+    while start != -1:
+        block = image[start:start + 6]
+        if len(block) == 6 and block[4] ^ block[5] == 0xFF:
+            return block[4]
+        start = image.find(BOARD_MAGIC, start + 1)
+    return None
+
+
+def file_board(path: Path) -> int | None:
+    """board_info() of a .hex/.bin on disk (None if it has no marker or does not load)."""
+    try:
+        return board_info(load_image(Path(path)))
+    except ImageError:
+        return None
+
+
+def check_board(image: bytes, tag_board: int | None) -> str | None:
+    """Why this image must not go to a tag that reported tag_board, or None if it may.
+
+    A tag that never reported a board runs firmware from before 1.1.0-69; every tag that
+    takes wireless updates at that age is a Europa (AX8052) one.
+    """
+    have = board_info(image)
+    if have is None:
+        return ("the image has no board id (built before 1.1.0-69): the tag would refuse it; "
+                "rebuild it or flash over serial")
+    want = BOARD_EUROPA if tag_board is None else tag_board
+    if have != want:
+        return (f"the image is for {board_name(have)} (0x{have:02X}), the tag is "
+                f"{board_name(want)} (0x{want:02X})"
+                + ("" if tag_board is not None else ", assumed: it has not reported a board yet"))
+    return None
+
+
 SM_FW_CHUNK_BIG = 128    # tags from 1.1.0-63 (SL_MAX_PAYLOAD 136)
 
 

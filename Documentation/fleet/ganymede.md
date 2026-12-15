@@ -3,6 +3,7 @@
 | | |
 |---|---|
 | **Name** | Ganymede (Jupiter = SES-imagotag) |
+| **Board ID** | `0x13` |
 | **Kind** | tag |
 | **Model** | V300 7.4 BWRY GU140, FCC model EDG3-0740-A, PCB RFRTx026D |
 | **MCU** | Silicon Labs EFR32FG22C121F256GM40 (Cortex-M33, 256 KB flash, 32 KB RAM), HFXO 38.4 MHz |

@@ -25,9 +25,7 @@
     "../../common/shelflink/inc",
     "../shared/cc_flash/inc"
   ],
-  "defines": [
-    "CC_LOG_SOFT_PIN=0x22"
-  ],
+  "defines": ["CC_LOG_SOFT_PIN=0x22", "SHELF_BOARD_ID=SHELF_BOARD_IO"],
   "libraries": [],
   "build": {
     "output_dir": "build",

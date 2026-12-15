@@ -52,7 +52,8 @@ endif()
 
 target_compile_options(shelfkit-rp2350-hub PRIVATE -Wall -Wextra -Wno-unused-parameter)
 # the version stamp is never referenced from code: keep it through --gc-sections
-target_link_options(shelfkit-rp2350-hub PRIVATE -Wl,--undefined=shelf_fw_info)
+target_link_options(shelfkit-rp2350-hub PRIVATE -Wl,--undefined=shelf_fw_info -Wl,--undefined=shelf_board_info)
+target_compile_definitions(shelfkit-rp2350-hub PRIVATE SHELF_BOARD_ID=SHELF_BOARD_VOYAGER)
 
 target_link_libraries(shelfkit-rp2350-hub
     pico_stdlib

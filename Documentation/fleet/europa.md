@@ -3,6 +3,7 @@
 | | |
 |---|---|
 | **Name** | Europa (Jupiter = SES-imagotag) |
+| **Board ID** | `0x11` |
 | **Kind** | tag |
 | **Model** | Vusion 2.6" BWR shelf label, UU340 variant |
 | **MCU** | Axsem/onsemi AX8052F143: 8051 core + AX5043 sub-GHz radio, 26 MHz; 256 B IRAM, 8 KB XRAM (~7 KB used), 59,389 B code (~41 KB used), ~150 B stack left |

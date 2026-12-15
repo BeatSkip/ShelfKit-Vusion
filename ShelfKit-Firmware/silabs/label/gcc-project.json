@@ -13,7 +13,8 @@
     "../../common/shelflink/inc"
   ],
   "defines": [
-    "EFR32FG22C121F256GM40"
+    "EFR32FG22C121F256GM40",
+    "SHELF_BOARD_ID=SHELF_BOARD_GANYMEDE"
   ],
   "cflags": [
     "-mcpu=cortex-m33", "-mthumb", "-mfpu=fpv5-sp-d16", "-mfloat-abi=hard",
@@ -21,7 +22,7 @@
     "-ffunction-sections", "-fdata-sections"
   ],
   "ldflags": [
-    "-nostartfiles", "--specs=nano.specs", "--specs=nosys.specs", "-Wl,--gc-sections"
+    "-nostartfiles", "--specs=nano.specs", "--specs=nosys.specs", "-Wl,--gc-sections", "-Wl,--undefined=shelf_board_info", "-Wl,--undefined=shelf_fw_info"
   ],
   "linker_script": "linker/efr32fg22.ld",
   "build": {

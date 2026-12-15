@@ -59,6 +59,11 @@
 #define SM_POLL_SAG         20      /* rested VDD minus VDD with the receiver on (~10 mA), 1/256 V; FF = none */
 #define SM_POLL_TEMP        21      /* die temperature, whole degrees C, signed; 0x80 = none */
 #define SM_POLL_EPD_SAG     22      /* rested VDD minus VDD 5 s into the last panel refresh, 1/256 V; FF = none */
+/* From 1.1.0-69 (len SM_POLL_EXT5_LEN): which board this is (shelfboard.h SHELF_BOARD_*), so
+ * the server knows the tag type and sends it only firmware built for it. A tag without a
+ * radio profile or load figures sends 0 / 0 / FF / 80 / FF in bytes 18..22. */
+#define SM_POLL_EXT5_LEN    24
+#define SM_POLL_BOARD       23
 
 #define SM_RSP_LEN          3
 #define SM_RSP_CMD          0

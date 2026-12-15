@@ -630,8 +630,29 @@ def main() -> int:
               all(sum(len(f) + 3 for f in w) <= 1100 for w in hub.windows))
 
         # a multicast update: JOIN at the check-in, the broadcast, a repair
+        # board ids (shelfboard.h): an image must carry the tag's id, or none is sent
+        def marked(board):
+            body = bytearray(bytes([0x02, 0x00, 0x10]) + bytes(range(256)) * 4)
+            if board is not None:
+                body[16:22] = b"SKBD" + bytes([board, board ^ 0xFF])
+            return bytes(body)
         fw_bin = tmp / "mc.bin"
-        fw_bin.write_bytes(bytes([0x02, 0x00, 0x10]) + bytes(range(256)) * 4)
+        fw_bin.write_bytes(marked(None))
+        refused = post("/api/firmware/multicast", {"tags": ["0100"], "path": str(fw_bin)})["result"]
+        check("an image without a board id is refused",
+              refused.get("ok") is False and "no board id" in str(refused.get("skipped")), refused)
+        hub.feed("POLL src=0100 seq=0a rssi=-30 up=21s att=1 hubrssi=-33 vdd=0300 board=11\r\n")
+        check("the poll's board id is recorded",
+              _until(lambda: app.tag_meta.get(0x100, {}).get("board") == 0x11, 3.0)
+              and get("/api/state")["tag_info"]["256"]["board_name"] == "Europa", app.tag_meta.get(0x100))
+        fw_bin.write_bytes(marked(0x12))
+        refused = post("/api/firmware/multicast", {"tags": ["0100"], "path": str(fw_bin)})["result"]
+        check("an image for another board is refused (multicast)",
+              refused.get("ok") is False and "for Io" in str(refused.get("skipped")), refused)
+        refused = app.flash_firmware(0x100, str(fw_bin))
+        check("an image for another board is refused (unicast)",
+              refused.get("ok") is False and "for Io" in refused.get("error", ""), refused)
+        fw_bin.write_bytes(marked(0x11))
         app.MC_MAX_DELAY_S = 8.0
         hub.mc.clear()
         hub.mc_chunks = (3 + 1024 + 127) // 128

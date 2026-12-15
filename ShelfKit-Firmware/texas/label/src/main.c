@@ -29,6 +29,7 @@
 #include "sl_cc.h"
 #include "shelfmsg.h"
 #include "shelfver.h"
+#include "shelfboard.h"
 #include "g1epd.h"
 #include "board.h"
 #include "shelf_config.h"
@@ -52,7 +53,7 @@ static uint8_t __xdata last_attempts;
 static int8_t __xdata last_rssi;
 static uint8_t __xdata fails;
 static uint8_t __xdata want_ext = 1;    /* the first poll after a reset carries the version */
-static uint8_t __xdata poll_buf[SM_POLL_EXT2_LEN];
+static uint8_t __xdata poll_buf[SM_POLL_EXT5_LEN];
 
 enum { PH_POLL, PH_WAIT, PH_LISTEN, PH_SLEEP };
 static uint8_t __xdata phase;
@@ -363,7 +364,13 @@ static void send_poll(void)
         poll_buf[SM_POLL_IMG_ST] = img_st;
         poll_buf[SM_POLL_IMG_DS_LO] = (uint8_t)img_ds;
         poll_buf[SM_POLL_IMG_DS_HI] = (uint8_t)(img_ds >> 8);
-        len = SM_POLL_EXT2_LEN;
+        poll_buf[SM_POLL_RADIO] = 0;                /* no radio profiles here */
+        poll_buf[SM_POLL_FLAGS] = 0;
+        poll_buf[SM_POLL_SAG] = 0xFF;               /* no load figures yet */
+        poll_buf[SM_POLL_TEMP] = 0x80;
+        poll_buf[SM_POLL_EPD_SAG] = 0xFF;
+        poll_buf[SM_POLL_BOARD] = SHELF_BOARD_ID;   /* Io: the server matches OTA images on it */
+        len = SM_POLL_EXT5_LEN;
     }
     if (sl_send(SL_NODE_HUB, SL_T_POLL, poll_buf, len) == SL_OK)
         phase = PH_WAIT;

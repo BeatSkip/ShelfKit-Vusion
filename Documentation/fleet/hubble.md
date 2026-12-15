@@ -3,6 +3,7 @@
 | | |
 |---|---|
 | **Name** | Hubble (telescope) |
+| **Board ID** | `0xE1` |
 | **Kind** | tool |
 | **Model** | WCH CH552T (TSSOP-20) + TI INA219 current/voltage sensor on bit-banged I2C |
 | **MCU** | CH552T: 8051, 24 MHz, 16 KB flash (14 KB usable), 1 KB XRAM, native USB |

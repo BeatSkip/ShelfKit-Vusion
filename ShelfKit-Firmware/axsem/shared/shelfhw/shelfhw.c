@@ -18,6 +18,7 @@
 #include <libmfuart0.h>
 #endif
 #include "shelfver.h"
+#include "shelfboard.h"
 #include "axradio.h"
 #include "shelf_config.h"   /* the per-target power switches live here */
 #include "shelfhw.h"
@@ -1007,3 +1008,6 @@ const __code unsigned char shelf_fw_info[SHELF_FW_INFO_LEN] = {
     (SHELF_FW_BUILD & 0xFF), ((SHELF_FW_BUILD >> 8) & 0xFF),
     (0x100 - (FWI_SUM & 0xFF)) & 0xFF
 };
+
+/* which board this image is for (shelfboard.h): build-all.py, the server and the tag check it */
+SHELF_BOARD_INFO_DEFINE;

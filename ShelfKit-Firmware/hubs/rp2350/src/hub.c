@@ -27,6 +27,7 @@
 #include "hub_config.h"
 #include "pico/time.h"
 #include "shelfver.h"
+#include "shelfboard.h"
 
 #define OUT(...)    cdc_printf(h->itf, __VA_ARGS__)
 
@@ -69,6 +70,8 @@ static void log_rx(struct hub *h, const struct sl_rx *rx)
         if (rx->len >= SM_POLL_EXT2_LEN && p[SM_POLL_IMG_ST] != 0xFF)
             n += snprintf(buf + n, sizeof(buf) - (unsigned)n, " img=%u/%u", p[SM_POLL_IMG_ST],
                           (unsigned)(p[SM_POLL_IMG_DS_LO] | (p[SM_POLL_IMG_DS_HI] << 8)));
+        if (rx->len >= SM_POLL_EXT5_LEN)
+            n += snprintf(buf + n, sizeof(buf) - (unsigned)n, " board=%02x", p[SM_POLL_BOARD]);
     }
     if (n > (int)sizeof(buf) - 3)
         n = (int)sizeof(buf) - 3;
@@ -223,9 +226,9 @@ static void cmd_batch(struct hub *h)
 void hub_banner(struct hub *h)
 {
     /* no "radio=<digits>": that key is the Axsem radio profile to the server */
-    OUT("*** ShelfKit hub, node %04x net %02x dump=1 batch=1 show=0 led=%u chip=%s ch=%u "
-        "mcu=rp2350 fw=%u.%u.%u-%u\r\n",
-        SHELF_NODE_ID, SHELF_NET_ID, h->led_on, h->radio->name, h->radio->channel,
+    OUT("*** ShelfKit hub, node %04x net %02x dump=1 batch=1 show=0 board=%02x led=%u chip=%s "
+        "ch=%u mcu=rp2350 fw=%u.%u.%u-%u\r\n",
+        SHELF_NODE_ID, SHELF_NET_ID, SHELF_BOARD_ID, h->led_on, h->radio->name, h->radio->channel,
         SHELF_FW_MAJOR, SHELF_FW_MINOR, SHELF_FW_PATCH, SHELF_FW_BUILD);
     if (!h->radio_ok)
         OUT("radio init failed\r\n");

@@ -22,7 +22,8 @@
     "SL_WINDOW",
     "SL_SEND_ONCE",
     "SL_MAX_PAYLOAD=136",
-    "SHELF_HOST_RX_ISR=1"
+    "SHELF_HOST_RX_ISR=1",
+    "SHELF_BOARD_ID=SHELF_BOARD_GALILEO"
   ],
   "libraries": [
     "../lib"

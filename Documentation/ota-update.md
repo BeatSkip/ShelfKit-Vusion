@@ -80,6 +80,16 @@ the sender, the tag and the bootloader share one definition (`ota_crc16`).
 - A transfer that stalls for 10 s is abandoned (the radio has no such thing as a
   half-open connection).
 
+### Board check (1.1.0-69)
+
+Every image carries its board ID (`S K B D id ~id`, see
+[fleet/README.md](fleet/README.md#board-ids)). While the chunks arrive (and again when a
+multicast image is read back from SPI flash), `fw_rx.c` scans for that marker. At END the tag
+installs the image only if it found its own ID (`SHELF_BOARD_ID`, 0x11 for Europa). Otherwise it
+logs `fw wrong board` and drops the transfer. Images built before 1.1.0-69 have no marker, so a
+1.1.0-69 tag refuses them: downgrade over serial. The server, and `ota-send.py --board`, check the
+same thing before sending anything.
+
 ## Bootloader side — `axsem/bootloader/src/main.c`
 
 Deliberately plain: bit-banged SPI, one 32-byte buffer, no radio.
@@ -181,7 +191,7 @@ every real transfer. It also refuses an image that would not fit the window
 ### Headroom
 
 The image window is 43,006 bytes (`0x3000–0xD7FE`; the sender caps it at 43,000, `OTA_MAX_IMAGE`). The
-current application is **40,921 bytes**, so about **2 KB** is left. That is thin: ECO decoding,
+current application is **42,641 bytes** (1.1.0-69 with the board check), so only **351 bytes** are left. That is thin: ECO decoding,
 batched receive and the low-power work took the room that deleting the compiled-in boot logo
 (11 KB) had freed earlier. The next sizeable feature has to make room first.
 

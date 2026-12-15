@@ -8,9 +8,7 @@
     "include",
     "../common/shelflink/inc"
   ],
-  "defines": [
-    "FREQ_SYS=24000000UL"
-  ],
+  "defines": ["FREQ_SYS=24000000UL", "SHELF_BOARD_ID=SHELF_BOARD_HUBBLE"],
   "libraries": [],
   "build": {
     "flags": [
