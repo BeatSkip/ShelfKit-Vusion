@@ -27,7 +27,7 @@ Planets with no tags yet are reserved, so new brands land in a predictable place
 |---|---|---|---|---|---|---|---|---|
 | [**Europa**](europa.md) (Jupiter) | SES-imagotag Vusion 2.6" BWR (UU340) | AX8052F143 (8051 + AX5043) | 868 MHz FSK, ShelfLink | `jupiter/europa` (`europa`) + `platform/ax8052/bootloader` | `shelfkit-europa-full-*.hex` (first flash), `shelfkit-europa-*.hex` (OTA) | AXSDB debugger (blank board), serial bootloader, OTA | Galileo | **In service:** Europa-3DEA, -E1D6, -5F6C, -55FD |
 | [**Io**](io.md) (Jupiter) | SES-imagotag G1 4.4" BWR (RFRTx006H) | CC2510F32 + LPC1114 display co-processor | 2.4 GHz 250 kBaud MSK, ch 125 | `jupiter/io` (`io`); pin finder `jupiter/io-probe` (`io-probe`) | `shelfkit-io-*.hex`, `shelfkit-io-probe-*.hex` | CC Debugger + SmartRF Flash Programmer | Voyager (CC2500) | One unit erased, running g1probe; pins unverified; label not yet run |
-| [**Ganymede**](ganymede.md) (Jupiter) | SES-imagotag V300 7.4" BWRY (GU140, RFRTx026D) | EFR32FG22C121 (Cortex-M33) | IEEE 802.15.4, ch 25, PAN 0x535A | `jupiter/ganymede` (`ganymede`) + `platform/efr32xg22/bootloader` (`ganymede-boot`) | `shelfkit-ganymede-full-*.hex` (first flash), `shelfkit-ganymede-*.hex` (OTA) | SWD (Pico debugprobe + pyOCD; unlock = mass erase first), OTA | Juno | 1 unit working: radio, compressed images, EM2 sleep and OTA verified |
+| [**Ganymede**](ganymede.md) (Jupiter) | SES-imagotag V300 7.4" BWRY (GU140, RFRTx026D) | EFR32FG22C121 (Cortex-M33) | IEEE 802.15.4, ch 25, PAN 0x535A | `jupiter/ganymede` (`ganymede`) + `platform/efr32xg22/bootloader` (`ganymede-boot`) | `shelfkit-ganymede-full-*.hex` (first flash), `shelfkit-ganymede-*.hex` (OTA) | SWD (Pico debugprobe + pyOCD; unlock = mass erase first), OTA | Juno | 2 units working: radio, compressed images, EM2 sleep and OTA verified |
 | *Callisto* (Jupiter) | free: the next SES-imagotag model | | | | | | | |
 | [**Saturn**](saturn.md) (moons not assigned yet) | SoluM ZBS243 labels | ZBS243 (8051 + 802.15.4) | IEEE 802.15.4 | `saturn/zbs243` (`saturn`) | `shelfkit-saturn-*.hex` | to be decided | Juno | Skeleton; no model chosen |
 
@@ -76,10 +76,14 @@ The ID is used in three places:
   `build-all.py` checks every image for the ID its project should have.
 - **On the air.** Tags from 1.1.0-69 send it in poll byte 23 (`SM_POLL_BOARD`, 24-byte poll).
   Hubs log ` board=hh` on the POLL line and print `board=hh` (their own ID) in their banner.
-  The server stores it per tag and shows the name in the tag inspector.
+  The server stores it per tag and shows the name in the tag inspector. A tag sends it only until a
+  hub acknowledges it, then hourly, so a hub that was running before the server swallows the first
+  one. Until the tag has reported, the server goes by the radio of the hub that hears it (Galileo:
+  Europa, Voyager and Mariner: Io, Juno: Ganymede; `HUB_RADIO_TAG_BOARD` in `app.py`) and the
+  inspector says so. A second tag model on one of those radios makes that a guess: revisit it then.
 - **For updates.** The server sends an image over the air (single or multicast) only if its ID
-  matches the tag's. Tags that have not reported an ID run firmware older than 1.1.0-69, and
-  only Europa images may go to them. Images without an ID are refused. `tooling/ota-send.py`
+  matches the tag's. A tag that has not reported one counts as the board its hub's radio says
+  (above), and as a Europa when that is not known either. Images without an ID are refused. `tooling/ota-send.py`
   checks against `--board` (default `11`). A Europa tag from 1.1.0-69 also checks for itself:
   it installs nothing unless the received image holds its own ID (`fw wrong board`). Ganymede's
   application and bootloader both make the same check.
@@ -105,7 +109,8 @@ The ID is used in three places:
    `telescopes/<name>/`), add it to `TARGETS` in `ShelfKit-Firmware/tooling/build-all.py` (the
    release file becomes `shelfkit-<name>-*`), and, if it is not an AX8052 board, add
    `shelfkit-<name>` to `OTHER_FAMILIES` in `ShelfKit-Server/shelfkit/flasher.py`. Add a row to
-   the tables above.
+   the tables above. For a tag, give its panel a preset in `ShelfKit-Server/shelfkit/displays.py`
+   (`BOARD_PRESETS`): it sets the images sent to it and its shape on the Fleet screen.
 5. Add a line to the [fleet skill](../../.agents/skills/shelfkit-fleet/SKILL.md).
 
 Folders, build-all targets and release files all carry the fleet name (since 2026-12-15):

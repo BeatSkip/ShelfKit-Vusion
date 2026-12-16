@@ -78,6 +78,10 @@ HUB_NAME_RADIO = {"cc2531": "cc2531", "cc2510": "cc2500", "cc2500": "cc2500"}
 # ... and the one a tag board talks to (shelfboard.h: 0x2x are the Saturn ZBS243 labels)
 TAG_BOARD_RADIO = {0x11: "axsem", 0x12: "cc2500", 0x13: "cc2531",
                    **{board: "cc2531" for board in range(0x20, 0x27)}}
+# ... and the other way round: the board a tag must be when it has not reported one, by the
+# radio of the hub that hears it. One tag model per radio so far. A tag reports its board only
+# until a hub acknowledges it (then hourly), so a hub that ran before the server swallows it.
+HUB_RADIO_TAG_BOARD = {"axsem": 0x11, "cc2500": 0x12, "cc2531": 0x13}
 # A tag two hubs hear at once stays with the hub that had it: a poll of the same check-in
 # through another hub within this long does not move it.
 HUB_STICKY_S = 2.0
@@ -1367,6 +1371,16 @@ class App:
                 or HUB_NAME_RADIO.get(name)
                 or (None if name else "axsem"))     # firmware from before radio= and board=
 
+    def _board_of(self, addr: int) -> int | None:
+        """The board id of a tag (shelfboard.h): what it reported, else what the radio of the
+        hub that hears it says (HUB_RADIO_TAG_BOARD), else None."""
+        with self.lock:
+            board = (self.tag_meta.get(addr) or {}).get("board")
+            if board is not None:
+                return board
+            key = self.tag_hub.get(addr)
+            return HUB_RADIO_TAG_BOARD.get(self._hub_radio_kind(key)) if key else None
+
     def _heard_by(self, addr: int, key: str) -> bool:
         """A tag polled through `key`. True when that gave it another hub than it had.
         Called under self.lock."""
@@ -1474,11 +1488,14 @@ class App:
                     # and whether it is on its fallback (profile 0) right now
                     "radio": meta.get("radio"),
                     "radio_fallback": meta.get("radio_fallback"),
-                    # the board id it reports (shelfboard.h; None = firmware before 1.1.0-69)
-                    "board": meta.get("board"),
+                    # its board id (shelfboard.h; None = not known), whether it is only
+                    # worked out from its hub (_board_of), and the panel that board has
+                    "board": self._board_of(addr),
+                    "board_assumed": meta.get("board") is None,
+                    "panel": self._panel_of(addr),
                     # the pane of the hub that last heard it (None: not known)
                     "hub": self.tag_hub.get(addr),
-                    "board_name": firmware_board_name(meta.get("board")),
+                    "board_name": firmware_board_name(self._board_of(addr)),
                     "radio_pending": next(
                         (j["params"].get("profile") for j in reversed(self.queue)
                          if j["addr"] == addr and j["kind"] == "radio"
@@ -2363,7 +2380,7 @@ class App:
             image, entry = firmware.check_image(Path(path))
         except firmware.ImageError as exc:
             return {"ok": False, "error": str(exc)}
-        wrong = firmware.check_board(image, (self.tag_meta.get(addr) or {}).get("board"))
+        wrong = firmware.check_board(image, self._board_of(addr))
         if wrong:
             return {"ok": False, "error": wrong}
         key = self.hub_key_for(addr)
@@ -2529,7 +2546,7 @@ class App:
             if ok and self.hub_key_for(addr) != key:
                 ok, why = False, "it is on another hub than the rest"
             if ok:
-                why = firmware.check_board(image, (self.tag_meta.get(addr) or {}).get("board"))
+                why = firmware.check_board(image, self._board_of(addr))
                 ok = why is None
             (targets.append(addr) if ok else skipped.append(f"{addr:04X}: {why}"))
         if not targets:
@@ -2840,9 +2857,7 @@ class App:
         """
         from . import flashdump
 
-        with self.lock:
-            board = (self.tag_meta.get(addr) or {}).get("board")
-        limit = flashdump.flash_size(board, DUMP_MAX)
+        limit = flashdump.flash_size(self._board_of(addr), DUMP_MAX)
         if length <= 0 or length > limit or start < 0 or start + length > limit:
             return {"ok": False, "error": f"range 0x{start:X}+{length} is outside the flash"}
         key = self.hub_key_for(addr)
@@ -3426,18 +3441,21 @@ class App:
         fit=stretch, dither=threshold, so it reaches the glass pixel for pixel."""
         with self.lock:
             meta = self.tag_meta.get(addr) or {}
-            board, poll_s, rssi = meta.get("board"), meta.get("poll_s"), meta.get("rssi")
+            board, poll_s, rssi = self._board_of(addr), meta.get("poll_s"), meta.get("rssi")
         return {"display": self._display_of(addr), "board_id": board,
                 "poll_s": poll_s, "rssi": rssi}
 
     def _display_of(self, addr: int) -> str:
-        """The display preset id of a tag, from the board id it reported (shelfboard.h):
-        Ganymede (0x13) is the 7.4" BWRY, everything else - and a tag that has not
-        reported a board yet - the default 2.6" BWR."""
+        """The display preset id of a tag, from its board (_board_of): Ganymede (0x13) is
+        the 7.4" BWRY, Io the 4.4" BWR, an unknown one the default 2.6" BWR."""
         from . import displays
-        with self.lock:
-            board = (self.tag_meta.get(addr) or {}).get("board")
-        return displays.preset_for_board(board).id
+        return displays.preset_for_board(self._board_of(addr)).id
+
+    def _panel_of(self, addr: int) -> list[int]:
+        """[width, height] of a tag's panel in pixels, as its frames are drawn."""
+        from . import displays
+        preset = displays.preset_for_board(self._board_of(addr))
+        return [preset.width, preset.height]
 
     def ink_tag_info(self, hex_id: str) -> dict:
         """What an app may know about a tag: alias, notes, battery volts, display."""
@@ -3448,12 +3466,12 @@ class App:
         with self.lock:
             meta = dict(self.tag_meta.get(addr) or {})
             vdd = self._vdd_of(addr, time.time())
+            board = self._board_of(addr)
         from . import displays
         return {"alias": meta.get("alias"), "notes": meta.get("notes"),
                 "battery": vdd["volts"] if vdd else None,
-                # from the board id the tag reports; None (default preset) until it has
-                "display": (displays.preset_for_board(meta["board"]).id
-                            if meta.get("board") is not None else None)}
+                # None (default preset) while its board is not known
+                "display": displays.preset_for_board(board).id if board is not None else None}
 
     # ── the image push ─────────────────────────────────────────────────────
     def _wait_line(self, key: str, pattern, start: int, timeout: float):

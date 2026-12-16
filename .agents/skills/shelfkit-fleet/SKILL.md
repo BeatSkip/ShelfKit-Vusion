@@ -45,7 +45,8 @@ rather than trusting this table.
   `ShelfKit-Server/shelfkit/firmware.py` `BOARDS`). Every project sets
   `SHELF_BOARD_ID=SHELF_BOARD_<NAME>` and has `SHELF_BOARD_INFO_DEFINE;` in one source file, so
   each image carries `S K B D id ~id`. Tags send the ID in poll byte 23 (`board=hh` on the hub's
-  POLL line). The server refuses an OTA image whose ID differs from the tag's, and a Europa tag
+  POLL line). Until a tag has reported its ID the server goes by the radio of the hub that hears it
+  (`HUB_RADIO_TAG_BOARD` in `app.py`); panel sizes per ID are in `displays.py`. The server refuses an OTA image whose ID differs from the tag's, and a Europa tag
   from 1.1.0-69 refuses one without its own ID. Never reuse or renumber an ID.
 - **Linked radios change together.** A hub and its tags must keep the same PHY:
   - Europa ↔ Galileo: `platform/ax8052/shared/axradio/config.c` (and Voyager's CC1101 decoder in

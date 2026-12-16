@@ -173,6 +173,18 @@ address).
 
 ## Getting started
 
+### 0. Check your computer
+
+```
+setup.cmd               # Windows
+sh setup.sh             # Linux / Raspberry Pi / macOS
+```
+
+This creates `.venv` with the server's packages (and makes it again when it no longer works, such as
+after copying the folder from another computer), then lists which tools for building and flashing each
+board are installed and how to get the rest. Add `--install` to also install the ones that can be
+installed automatically. Only the part marked "needed" is required to run the server.
+
 ### 1. Firmware
 
 You need [SDCC](https://sdcc.sourceforge.net/) (verified with 3.6.0) for the 8051 boards, and the

@@ -128,7 +128,7 @@ def test_displays(tmp: Path) -> None:
     check("unknown preset falls back to the default",
           displays.preset("no-such-panel").id == displays.DEFAULT_PRESET)
     check("presets listed", [x["id"] for x in displays.presets()]
-          == ["vusion-2.6-bwr", "vusion-7.4-bwry"])
+          == ["vusion-2.6-bwr", "vusion-7.4-bwry", "g1-4.4-bwr"])
 
 
 def test_sdk(tmp: Path) -> None:

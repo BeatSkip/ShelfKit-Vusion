@@ -596,6 +596,7 @@ function renderDiagGlance(live) {
   // the server restarted and has not heard the tag since: its last stored reading
   const row = live.battery == null && lastV != null
     ? { ...live, battery: lastV, batteryPct: null, low: lastV < prefs.low_battery_v } : live;
+  sizeGlass(dui.glass, row);
   paintGlass(dui.glass, row, 2);
   setClass(dui.mark, `mark ${row.failed ? "s-alert" : `s-${row.status}`}`);
   setText(dui.state, `${statusWord(row)}, heard ${heardText(row).toLowerCase()}`);

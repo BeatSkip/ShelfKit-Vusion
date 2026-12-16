@@ -6,8 +6,9 @@ on a canvas built from the tag's preset, so supporting another shelf label means
 adding a preset here, not touching any app that only reads `canvas.width` /
 `canvas.height`.
 
-Two panels are known: the Vusion 2.6" BWR on Europa (board 0x11, the default)
-and the Vusion 7.4" BWRY on Ganymede (board 0x13). A preset's `encoding` says
+Three panels are known: the Vusion 2.6" BWR on Europa (board 0x11, the default), the
+G1 4.4" BWR on Io (0x12, size only: it cannot be sent images yet) and the Vusion 7.4"
+BWRY on Ganymede (0x13). A preset's `encoding` says
 how the push pipeline (png2epd, preview, hubhost) turns a frame into transport
 planes:
 
@@ -66,11 +67,22 @@ VUSION_74_BWRY = register(DisplayPreset(
     encoding="bwry",
 ))
 
+# Io's frames are not supported yet (Documentation/fleet/io.md: red plane first, 400 x 300):
+# no encoder has this name, so a push is refused instead of sending it a Europa image.
+G1_44_BWR = register(DisplayPreset(
+    id="g1-4.4-bwr",
+    name='SES-imagotag G1 4.4" BWR',
+    width=400, height=300,
+    colors={"black": (0, 0, 0), "white": (255, 255, 255), "red": (255, 0, 0)},
+    encoding="bwr-red-first",
+))
+
 DEFAULT_PRESET = VUSION_26_BWR.id
 
 # board id (shelfboard.h, firmware.BOARDS) -> the panel that board carries
 BOARD_PRESETS: dict[int, str] = {
     0x11: VUSION_26_BWR.id,      # Europa
+    0x12: G1_44_BWR.id,          # Io
     0x13: VUSION_74_BWRY.id,     # Ganymede
 }
 

@@ -22,6 +22,7 @@ ShelfKit-Server/
     hubhost.py             hub command channel, image framing, and its own CLI
     eco.py                 ECO chain-coding compression of the two planes
     preview.py             fit / dither / quantise, shared by preview and push
+    displays.py            the panel of each board: size, colours, encoding
     png2epd.py             PNG -> the two 1-bit planes the panel streams
     firmware.py            HEX -> OTA image, opcodes and CRC (shared with ota-send.py)
     flashdump.py           tag flash read-back framing (shared with flash-read.py)
@@ -157,6 +158,12 @@ picked, else the primary hub (the one named `hub`, else the first). There is one
 time over all hubs, but a compressed image for a tag on another hub joins one that is running. A
 multicast update goes out through one hub; tags on another hub are skipped.
 
+The hub also tells a tag's **board** while the tag has not reported it (it does so once after a reset,
+then hourly): Galileo hears Europa, Voyager and Mariner Io, Juno Ganymede. The board decides the size
+and colours of every image, so the inspector shows it with its source, and `/api/state` gives each tag
+`board`, `board_assumed` and `panel` (`[width, height]`, from [displays.py](shelfkit/displays.py)).
+Io's panel is known but images for it are refused: its encoding is not written yet.
+
 `/api/state` lists them under `hubs`; `hub`, `hub_caps` and `airtime` are still the primary hub's.
 `POST /api/hubs/add {"port": "COM5"}` adds one.
 
@@ -196,7 +203,7 @@ from Google Fonts, with system fonts as the fallback when the server has no inte
 
 | Screen | What it does |
 |---|---|
-| **Fleet** | A headline saying how many tags are checking in and what needs you. **Shelf** view: each tag at true panel size (or half) with the frame last pushed to it, on rails grouped by the shelf and slot you set in the inspector. A tag's panel plays a refresh when a new frame lands. **Table** view: sortable, for larger fleets. Search covers IDs, aliases and notes. Filter by status, select tags (on the shelf: Ctrl+click adds or removes one, Shift+click selects a run, Ctrl+Shift+click adds a run; a plain click opens the tag), then send service labels, write their NFC links, update their firmware (one file for all, tags already on that build are skipped, press twice to confirm) or forget them |
+| **Fleet** | A headline saying how many tags are checking in and what needs you. **Shelf** view: each tag in the shape of its own screen, all at the same height (33 to 150 %), with the frame last pushed to it, on rails grouped by the shelf and slot you set in the inspector. A tag's panel plays a refresh when a new frame lands. **Table** view: sortable, for larger fleets. Search covers IDs, aliases and notes. Filter by status, select tags (on the shelf: Ctrl+click adds or removes one, Shift+click selects a run, Ctrl+Shift+click adds a run; a plain click opens the tag), then send service labels, write their NFC links, update their firmware (one file for all, tags already on that build are skipped, press twice to confirm) or forget them |
 | **Inspector** | Opens from any tag, on any screen. The tag's frame and facts; alias, notes, shelf and slot; push and service label; then wireless ID, firmware update, flash read-back, forget and factory reset, folded away until wanted |
 | **Queue** | Every outbound command (image, firmware, ID, factory reset, service label, flash read) waits here until its tag checks in. Live state and frame progress per command, and **Cancel all** |
 | **Logs** | Events recorded by the server (`push`, `ok`, `fail`, `error`, `boot`, `bootloader`, `open`, ...), identical neighbours collapsed into `×N`, filtered by tag or event, **kept across restarts**. Check-ins (`sync`) are hidden unless you ask for them, because every poll makes one |
@@ -373,6 +380,8 @@ and the bytes that go to the tag, so what you see cannot disagree with what is s
 load -> composite over white -> turn upright -> fit 152x296 -> quantise to black/white/red
 ```
 
+(for Europa; a Ganymede gets 800x480 in black/white/yellow/red, with no turn)
+
 - **Upright**: a landscape source is turned 90° (the long-standing default) so it reads correctly on
   the portrait-mounted panel; a portrait one is used as it is.
 - **Fit**: `cover` fills the frame and crops the overflow, `contain` letterboxes on white, `stretch`
@@ -464,7 +473,7 @@ banner, black and red patches) and carries what a tag in hand needs:
 Text is drawn with anti-aliasing off, in hinted fonts (Tahoma, Consolas) at whole-pixel
 sizes, because thresholded anti-aliased text comes out ragged on a 1-bit panel.
 
-It is drawn at 152×296 and rendered with `fit=stretch, dither=threshold` — dithering
+It is drawn at the size of the tag's panel (152×296 for Europa) and rendered with `fit=stretch, dither=threshold` — dithering
 text makes it illegible — through the same pipeline as every other image. A one-off note does not
 change the stored one: `POST /api/tags/<hex>/service {"note": "cable 12"}` labels a
 single push.

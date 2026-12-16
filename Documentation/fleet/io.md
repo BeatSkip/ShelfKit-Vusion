@@ -14,7 +14,7 @@
 | **Release file** | `shelfkit-io-latest.hex`, `shelfkit-io-probe-latest.hex` |
 | **Flash with** | CC Debugger + TI SmartRF Flash Programmer: `SmartRFProgConsole S EPV F="Release\shelfkit-io-latest.hex"`. The first flash erases the stock firmware and the debug lock for good. |
 | **Talks to** | Voyager (CC2500 port); `probes/mariner` if a CC2510 adapter is ever bought |
-| **Status** | 2026-12-13: one unit erased and running g1probe, output not read yet. CC2510-side pins (`jupiter/io/include/board.h`) **unverified**. `jupiter/io` built, never run. The server still needs a 400×300 red-first preset. |
+| **Status** | 2026-12-13: one unit erased and running g1probe, output not read yet. CC2510-side pins (`jupiter/io/include/board.h`) **unverified**. `jupiter/io` built, never run. The server knows its 400×300 panel (Fleet screen) but refuses to send it images: the red-first encoding is not written. |
 | **Units** | one, not yet given an id |
 | **Skill / deep docs** | the notes below; `jupiter/io`, `jupiter/io-probe` and `probes/voyager` READMEs |
 
@@ -122,8 +122,9 @@ Sources: [SWRS055G](https://www.ti.com/lit/ds/swrs055g/swrs055g.pdf),
 
 ### Server side, still to do
 
-The push pipeline (png2epd, eco, preview, hubhost) is fixed to the 152x296 Vusion frame. The
-G1 needs a 400x300 preset, planes sent red first, and a tag that streams chunks straight into
+`displays.py` has the panel (`g1-4.4-bwr`, 400x300), so Io has its own shape on the Fleet screen.
+Its encoding `bwr-red-first` does not exist yet, so a push is refused. The push pipeline (png2epd,
+eco, preview, hubhost) needs planes sent red first, and a tag that streams chunks straight into
 the co-processor (it has 4 KB RAM for a 30 KB frame), so chunks must arrive in order.
 
 [photo]: https://github.com/atc1441/E-Paper_Pricetags/blob/main/Imagotag_G1_4.4_BWR/Imagotag_G1_4.4_BWR_Solder_Connection.jpg

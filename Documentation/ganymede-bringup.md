@@ -3,9 +3,9 @@
 Developer guide to the board and its firmware, `ShelfKit-Firmware/jupiter/ganymede`. The board card,
 label and research sources are in [fleet/ganymede.md](fleet/ganymede.md).
 
-## Status (2026-12-15)
+## Status (2026-12-17)
 
-One unit unlocked and running ShelfKit's own bare-metal firmware, checking in with the Juno-1 hub.
+Two units (`6C87`, `B0CD`) unlocked and running ShelfKit's own bare-metal firmware, checking in with the Juno-1 hub.
 
 | Part | State |
 |---|---|
@@ -33,7 +33,8 @@ One unit unlocked and running ShelfKit's own bare-metal firmware, checking in wi
 | LEDs | green, red, blue, white behind a charge pump |
 | Power | 4 × CR2450; no buttons |
 
-Identity of our unit:
+Identity of our first unit (`6C87`). The second, `B0CD`, has the same `DPIDR`, `PART` and `MSIZE`, and
+EUI-64 `7C:31:FA:FF:FE:51:B4:63`:
 
 | Value | |
 |---|---|
@@ -83,6 +84,15 @@ powered, and power-cycle again if it misses.
 2. Power the board and send the status command, then the erase command.
 3. **Power-cycle the board.** The new lock state applies only after it.
 
+Learned on the second unit:
+
+- **No ACK at all** means either swapped SWDIO/SWCLK or a tag in EM4; they look the same. Check the wires,
+  then power-cycle the tag's 3V3 **while the Pico stays on USB** and the tool retries in a loop. Plugging
+  in the Pico powers the tag too, but the tag is asleep again before the probe is ready.
+- The erase command may time out without a full answer and still have worked: ask for the status again.
+- After the erase the status says unlocked, but the AHB-AP still faults ("No cores were discovered")
+  until the power cycle. A reset pulse on GP1 was not enough.
+
 With a J-Link instead of a Pico, Simplicity Commander can do the same unlock.
 
 ### Flashing
@@ -96,7 +106,9 @@ pyocd flash --pack SiliconLabs.GeckoPlatform_EFR32FG22_DFP.pack \
     Release/shelfkit-ganymede-full-latest.hex
 ```
 
-`--pack` takes the path of the downloaded `.pack` file. Pass the same `-t`, `-f` and `-O` options to
+`setup.cmd --install` (or `sh setup.sh --install`) installs pyOCD in `.venv` and the pack for it; `--pack`
+is then not needed. Run it as `.venv\Scripts\python -m pyocd`. Otherwise `--pack` takes the path of the
+downloaded `.pack` file. An I/O error halfway leaves a half-written flash: just run the command again. Pass the same `-t`, `-f` and `-O` options to
 `pyocd commander`.
 
 The `-full` hex holds the bootloader and the application: use it for the first flash. The plain
@@ -377,8 +389,8 @@ Hub: Juno-1 (IEEE `00:12:4B:00:1C:D4:A8:B5`, banner `radio=cc2531 ch=25`), runni
 - On the bench Windows PC, COM3 clashes with a Bluetooth serial port: reassign Juno in Device
   Manager to a free COM number, or open it directly via its USB device interface path
   (`\\?\USB#VID_0451&PID_16A8#00124B001CD4A8B5#{86e0d1e0-8089-11d0-9ce4-08003e301f73}`).
-- Juno-1's firmware predates the ` board=13` POLL log field. It appears once Juno-1 is upgraded to
-  `1.1.1-69` (needs the CC Debugger, currently on the CC2510).
+- Juno-1 runs `1.1.1-71` since 2026-12-15 and logs ` board=13` on extended polls. If the server missed
+  that poll, it takes the tag as a Ganymede because Juno hears it ([fleet](fleet/README.md#board-ids)).
 
 ### RAIL in the build
 
@@ -509,5 +521,3 @@ The `_ms` fields count 1 ms polls, not a timer. Multi-byte values are little end
   55 KB OTA time from ~16 s to ~4 s and making uncompressed dithered photos ~3.5× faster.
 - **Bootloader safety & diagnostics:** add a two-boot rollback / confirmed-boot flag or SWD-free
   recovery trigger, and bench-verify the uncompressed image fallback, NFC write, flash dump, and wipe.
-- **Upgrade Juno-1:** wire the CC Debugger to Juno-1 and flash `1.1.1-70` so `board=13` is logged
-  automatically on extended polls (removing the need to set `board=0x13` manually in `shelfkit.db`).

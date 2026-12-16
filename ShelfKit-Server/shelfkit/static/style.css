@@ -498,16 +498,32 @@ body.inspecting main { padding-right: calc(var(--inspector-w) + var(--gutter)); 
 }
 .drop-zone.over { border-color: var(--ink); color: var(--ink); }
 .shelf-note { font-weight: 400; font-size: var(--t-small); color: var(--ink-2); margin-left: 8px; }
-.shelf-row { display: flex; flex-wrap: wrap; row-gap: 22px; }
+/* a wide tag shrunk to fit a narrow shelf is lower but stands on the same rail: the stage has
+ * no baseline (contain: layout), so slots line up on the first line of their captions below it */
+.shelf-row { display: flex; flex-wrap: wrap; align-items: baseline; row-gap: 22px; }
 
 /* the tag size (SIZES in app.js) scales the panel; the caption keeps a readable width */
-.wall { --glass-w: calc(152px * var(--wall-scale, 1)); --glass-h: calc(296px * var(--wall-scale, 1)); }
-.slot { width: calc(var(--glass-w) + 44px); min-width: 0; }
+.slot {
+  /* every tag has the height of a Europa; the shape of its own screen (sizeGlass() in app.js)
+   * sets the width */
+  --glass-w: calc(296px * var(--wall-scale, 1) * var(--panel-w, 152) / var(--panel-h, 296));
+  width: calc(var(--glass-w) + 44px);
+  max-width: 100%;
+  min-width: 0;
+}
+/* a wide screen shrinks to the shelf instead of running off it */
+.slot .glass {
+  width: min(var(--glass-w), calc(100cqw - 24px));
+  height: auto;
+  aspect-ratio: var(--panel-w, 152) / var(--panel-h, 296);
+}
 .wall.compact .slot { width: calc(var(--glass-w) + 64px); }
 .wall.tiny .slot { width: calc(var(--glass-w) + 72px); }
 
 /* the tag standing on the rail; adjoining slots join into one rail */
 .slot-stage {
+  container-type: inline-size;
+  contain: layout;
   display: flex;
   justify-content: center;
   padding: 0 0 10px;
@@ -571,11 +587,12 @@ body.inspecting main { padding-right: calc(var(--inspector-w) + var(--gutter)); 
   display: block;
   width: 100%;
   height: 100%;
+  object-fit: contain;                /* a frame drawn for another panel is not stretched */
   mix-blend-mode: multiply;           /* white in the frame becomes the paper's colour */
   image-rendering: pixelated;
 }
 /* crisp pixels only at one panel pixel per screen pixel; other scales smooth */
-.wall:not([data-size="full"]) .glass img { image-rendering: auto; }
+.wall:not([data-size="full"]) .glass img, .wide .glass img, .glass.wide img { image-rendering: auto; }
 .wall.tiny .glass-blank > span { display: none; }
 
 .glass-blank {
@@ -730,6 +747,7 @@ body.inspecting main { padding-right: calc(var(--inspector-w) + var(--gutter)); 
   background: var(--glass);
 }
 .thumb-img.blank { background: var(--glass); }
+.thumb.wide .thumb-img { width: 37px; height: auto; aspect-ratio: var(--panel-w) / var(--panel-h); }
 .thumb-name { max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .id-link {
   display: inline-flex;
@@ -927,6 +945,10 @@ tr.failed .state-word, tr.failed .detail { color: var(--red); font-weight: 500; 
 .inspector-body { flex: 1 1 auto; overflow-y: auto; padding: 16px 18px 28px; display: flex; flex-direction: column; gap: 14px; }
 .inspector-top { display: flex; gap: 14px; align-items: stretch; }
 .small-case { --glass-w: 152px; --glass-h: 296px; flex: none; align-self: flex-start; }
+/* a wide screen gets the full width, with the facts below it */
+.inspector-top.wide { flex-direction: column; }
+.inspector-top.wide .small-case { width: 100%; box-sizing: border-box; }
+.inspector-top.wide .glass { width: 100%; height: auto; aspect-ratio: var(--panel-w) / var(--panel-h); }
 /* right of the screen: the facts on top, the two send buttons stacked at the
  * bottom so they line up with the bottom of the screen */
 .inspector-side { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -1049,9 +1071,10 @@ tr.failed .state-word, tr.failed .detail { color: var(--red); font-weight: 500; 
   .nav .nav-label { overflow: visible; }
   .search { width: 100%; }
   .inspector { width: 100%; top: 0; }
-  .wall { --glass-w: 76px; --glass-h: 148px; }
+  .slot { --glass-w: calc(148px * var(--panel-w, 152) / var(--panel-h, 296)); }
   .wall .glass img { image-rendering: auto; }
   .slot, .wall.compact .slot, .wall.tiny .slot { width: 50%; }
+  .slot.wide, .wall.compact .slot.wide, .wall.tiny .slot.wide { width: 100%; }
   #wall-size { display: none; }
 }
 
@@ -1272,6 +1295,7 @@ tr.failed .state-word, tr.failed .detail { color: var(--red); font-weight: 500; 
 /* one tag: the glance strip, the comparison, the check-in strip */
 .diag-glance { flex-direction: row; align-items: center; gap: 18px; }
 .diag-glass { --glass-w: 76px; --glass-h: 148px; flex: none; width: 76px; height: 148px; }
+.diag-glass.wide { width: 200px; height: auto; aspect-ratio: var(--panel-w) / var(--panel-h); }
 .diag-glass .glass-blank { gap: 4px; font-size: 0.7rem; }
 .diag-glance-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; flex: 1 1 auto; }
 .diag-glance-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }

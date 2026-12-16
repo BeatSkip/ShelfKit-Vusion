@@ -23,6 +23,7 @@ let prefs = {
 // Tag sizes on the shelf wall as a fraction of one panel pixel per screen pixel. The same
 // names are validated by the server (WALL_SIZES in shelfkit/prefs.py).
 const SIZES = { large: 1.5, full: 1, medium: 0.75, half: 0.5, small: 0.33 };
+const PANEL_DEFAULT = [152, 296];        // Europa, for a tag whose board is not known
 const THEME_KEY = "shelfkit-theme";
 
 const STATUS_LABEL = {
@@ -573,7 +574,9 @@ function tagRows() {
       railSupported: !!detail.rail_supported,       // its firmware takes the command
       radio: detail.radio ?? null,                  // radio profile it stores (from its poll)
       radioFallback: !!detail.radio_fallback,       // on profile 0 for now: lost the hub
-      board: detail.board ?? null,                  // board id it reports (shelfboard.h)
+      board: detail.board ?? null,                  // its board id (shelfboard.h)
+      boardAssumed: !!detail.board_assumed,         // not reported yet: told from its hub's radio
+      panel: detail.panel || PANEL_DEFAULT,         // [width, height] of its screen in pixels
       boardName: detail.board_name || null,         // its fleet name, e.g. Europa
       hub: detail.hub || null,                      // pane of the hub that last heard it
       radioPending: detail.radio_pending ?? null,
@@ -653,6 +656,17 @@ function statusWord(row) {
 
 function heardText(row) {
   return row.seen === null ? "Never heard" : `${ageText(row.seen)} ago`;
+}
+
+/** Give a .glass its tag's screen shape; `box` (.slot, .tag-case, ...) gets the size, and the
+ * class "wide" for a screen that lies on its side. style.css turns these into pixels. */
+function sizeGlass(box, row) {
+  const [w, h] = row?.panel || PANEL_DEFAULT;
+  box.classList.toggle("wide", w > h);
+  if (box.dataset.panel === `${w}x${h}`) return;
+  box.dataset.panel = `${w}x${h}`;
+  box.style.setProperty("--panel-w", w);
+  box.style.setProperty("--panel-h", h);
 }
 
 /** Fill a .glass element with the tag's frame, or its ID on blank paper. */
@@ -807,6 +821,7 @@ function updateSlot(node, row) {
   const parts = node._parts;
   setClass(node, [
     "slot",
+    row.panel[0] > row.panel[1] ? "wide" : "",
     row.status === "silent" ? "silent" : "",
     picked.has(row.hex) ? "picked" : "",
     inspected === row.hex ? "open" : "",
@@ -814,6 +829,7 @@ function updateSlot(node, row) {
   ].filter(Boolean).join(" "));
   parts.open.setAttribute("aria-pressed", String(picked.has(row.hex)));
   setPixelText(parts.id, row.hex, captionIdScale());
+  sizeGlass(node, row);
   paintGlass(parts.glass, row, glassIdScale());
 
   const thumb = row.push?.thumb || "";
@@ -1367,7 +1383,7 @@ function updateFleetRow(tr, row) {
   paintBattery(parts.battery, row);
 
   const thumbUrl = row.push?.thumb || "";
-  const signature = `${thumbUrl}|${row.push?.name || ""}`;
+  const signature = `${thumbUrl}|${row.push?.name || ""}|${row.panel}`;
   if (parts.thumb.dataset.sig !== signature) {
     parts.thumb.dataset.sig = signature;
     parts.thumb.replaceChildren();
@@ -1382,6 +1398,7 @@ function updateFleetRow(tr, row) {
     const name = el("span", "thumb-name", row.push ? row.push.name : "Nothing pushed yet");
     if (!row.push) name.classList.add("dim");
     parts.thumb.append(name);
+    sizeGlass(parts.thumb, row);
   }
   setText(parts.shelf, row.row === null ? "Not set" : `${row.row}, slot ${row.col ?? "not set"}`);
 }
@@ -1741,6 +1758,7 @@ function renderInspector() {
   const saved = [row.alias, row.notes, row.row, row.col].join("|");
   if (ui.inspectorForm.dataset.saved !== saved && !formDirty) loadForm(row);
   ui.inspectorForm.dataset.saved = saved;
+  sizeGlass(ui.inspectorGlass.closest(".inspector-top"), row);
   paintGlass(ui.inspectorGlass, row, 4);
 
   const newest = (state?.firmware || []).find(
@@ -1768,7 +1786,9 @@ function renderInspector() {
       : "Not reported (tag firmware 1.1.0-63, hourly)"],
     ["Board", row.board != null
       ? `${row.boardName} (0x${row.board.toString(16).padStart(2, "0")})`
-      : "Not reported (firmware before 1.1.0-69, taken as Europa for updates)"],
+        + (row.boardAssumed ? ", from its hub's radio (the tag has not reported it)" : "")
+      : "Not known yet (taken as Europa)"],
+    ["Screen", `${row.panel[0]} × ${row.panel[1]}`],
     ["Last heard by", hubText(row.hub)],
     ["Firmware", row.fw
       ? `${row.fw.version}-${row.fw.build}${outdated ? `, Release/ has ${newest.build}` : newest ? ", up to date" : ""}`

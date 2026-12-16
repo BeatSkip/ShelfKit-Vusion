@@ -8,6 +8,7 @@ Python 3 helpers that build and flash the boards over their serial link. The hos
 | File | What it does |
 |---|---|
 | `build-all.py` | Builds every firmware target and writes ready-to-flash Intel HEX files to `Release/` at the repository root |
+| `check-setup.py` | Lists which build and flash tools this computer has, and how to get the rest. Run it through `setup.cmd` / `setup.sh` in the repository root |
 | `axsem-flasher.py` | Programs an Intel HEX file over the AX8052 serial bootloader: `?` banner → `K` erase → hex lines → `R` run |
 | `ota-send.py` | Sends a new application to a tag over the wireless link (OTA): converts the HEX, sends BEGIN/CHUNK/END, checks the image first with `--dry-run`. The server's Reflash button does the same through the same code (`ShelfKit-Server/shelfkit/firmware.py`) |
 | `flash-read.py` | Reads a tag's SPI flash back over the radio (identity, OTA header, reserved sector, or any range) and writes a `.bin` plus a hexdump; `--from-log` reassembles a saved console log |
