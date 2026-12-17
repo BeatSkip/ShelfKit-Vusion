@@ -207,8 +207,11 @@ def virtual(host, app_id: str, do: str = "draw", action: str | None = None,
             st.set_config(VIRTUAL, {})
         elif do == "config":
             fields = {f.key for f in app.config_fields}
-            st.set_config(VIRTUAL, {k: str(v) for k, v in (config or {}).items()
-                                    if k in fields and str(v) != ""})
+            try:
+                st.set_config(VIRTUAL, app.check_config({k: v for k, v in (config or {}).items()
+                                                         if k in fields}))
+            except ValueError as exc:
+                raise AppError(str(exc)) from exc
         tag = host._context(app, VIRTUAL, st)
         tag.shared = st.state(VIRTUAL_SHARED)
         if when is not None:
@@ -332,8 +335,9 @@ HOW AN APP RUNS (the host, shelfkit/inkservices/host.py)
   of a layout; prefer a layout.)
 - tag.data: this tag's state (a dict, JSON-serialisable values only), saved by the host after
   every callback. tag.shared: one dict shared by every tag running the app. tag.config: the
-  owner's settings for this tag (always strings; declare them with app.config_field(key,
-  label=, default=)). tag.now: the time to draw for (the owner may pretend another time).
+  owner's settings for this tag: strings, except a toggle (True or False). Declare them with
+  app.config_field(key, label=, default=, type="text|time|date|number|choice|toggle") and pick
+  the type that fits: the owner gets the matching input and bad values are refused. tag.now: the time to draw for (the owner may pretend another time).
   tag.log(msg): a line in the app's log. tag.db: the app's own SQLite connection.
 - The phone page (what a phone opens when it taps the tag) is built by the host from:
   @app.page (fn(tag) -> a list of "text", ("Label", "value") facts, {"heading": ...},

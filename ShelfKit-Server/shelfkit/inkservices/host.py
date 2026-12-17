@@ -52,6 +52,7 @@ LOG_LINES = 200
 DISABLED_KEY = "inkapps.disabled"     # main store settings: {app_id: {title, description, icon, at}}
 INSTALLED_KEY = "inkapps.installed"   # {app_id: unix time first seen}
 ORIENT_KEY = "inkapps.orientation"     # {app_id: orientation the owner picked on the Apps page}
+SOURCES_KEY = "inkapps.sources"       # {app_id: where it was installed from} (install.py)
 LAYOUT_KEY = "inkapps.layout"         # the Apps grid: order and groups (see set_layout)
 DEFAULT_IMAGE_DIR = Path(__file__).resolve().parents[2] / "data" / "apps"
 
@@ -99,6 +100,7 @@ class AppHost:
             bound.setdefault(b["app_id"], []).append(b["hex_id"])
         off = self._disabled()
         installed = self.store.setting(INSTALLED_KEY, {}) or {}
+        sources = self.store.setting(SOURCES_KEY, {}) or {}
         out = []
         for item in self.loaded.values():
             entry = (item.app.describe() if item.app else
@@ -110,6 +112,8 @@ class AppHost:
                               if k in ("title", "description", "icon")})
             entry.update(error=item.error, tags=bound.get(item.id, []),
                          disabled=item.disabled, installed_at=installed.get(item.id),
+                         source={k: v for k, v in sources[item.id].items() if k != "files"}
+                         if item.id in sources else None,
                          orientation_set=self._orientations().get(item.id),
                          orientation_app=(screen_orientation(item.app) if item.app else "portrait"),
                          screen_orientation=(screen_orientation(item.app, self._orientations()
@@ -348,11 +352,12 @@ class AppHost:
         """Give the tag's screen to the app, save its settings, push its first screen."""
         hex_id = hex_id.upper()
         try:
-            self._app(app_id)
-        except AppError as exc:
+            app = self._app(app_id)
+            config = app.check_config(config) if config is not None else None
+        except (AppError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
         if config is not None:
-            self.store_of(app_id).set_config(hex_id, dict(config))
+            self.store_of(app_id).set_config(hex_id, config)
         self.store.bind_app(hex_id, app_id)
         self._log(app_id, f"[{hex_id}] bound")
         self._forget_due(hex_id)
@@ -374,7 +379,11 @@ class AppHost:
         binding = self.store.app_binding(hex_id)
         if binding is None:
             return {"ok": False, "error": f"tag {hex_id} runs no app"}
-        self.store_of(binding["app_id"]).set_config(hex_id, dict(config))
+        try:
+            config = self._app(binding["app_id"]).check_config(config)
+        except (AppError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+        self.store_of(binding["app_id"]).set_config(hex_id, config)
         return self.refresh(hex_id)
 
     def rename_tag(self, old_hex: str, new_hex: str) -> None:
@@ -418,7 +427,7 @@ class AppHost:
         st = st or self.store_of(app.id)
         return TagContext(
             hex_id=hex_id, alias=info.get("alias"), notes=info.get("notes"),
-            config={**app.config_defaults(), **st.config(hex_id)},
+            config=app.read_config(st.config(hex_id)),
             data=st.state(hex_id), shared=st.state(""), db=st.sql,
             battery=info.get("battery"), display=displays.preset(info.get("display")),
             now=self.clock(), fetch=self.fetch, tokens=self._token,

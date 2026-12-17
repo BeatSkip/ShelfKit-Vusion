@@ -37,7 +37,7 @@
   - `AppHost.preview_png`, `layout_result` and `set_config`
   - `App.start_inkservices()` and `App.ink_tag_info()`
   - `python -m shelfkit.inkservices list|render [--boxes]`
-- **InkLayout L1, most of L2, and the L3 skill file are done** (see `Documentation/InkLayout.md` §7). Bundled fonts (the rest of L3) and L4 (model chat) are open. `hello` is now a layout app (`inkapps/hello/layout.xml`).
+- **InkLayout L1, most of L2, and the L3 skill file are done** (see `Documentation/InkLayout.md` §7). The fonts are bundled since 2026-12-17; L4 (model chat) is covered by the Develop screen's agent. `hello` is now a layout app (`inkapps/hello/layout.xml`).
 - **Chunk 2 is done (2026-11-12): the Apps screen** (`#apps` in the main page, code in `static/apps.js`):
   - Apps listed on the left, failed ones marked, with the error and its line number in the detail
   - Per app: the tags it runs on (last sent, Refresh now, Stop) and Run on another tag. Tags already running another app are labelled "replaces …".
@@ -74,6 +74,9 @@
 - **Pill screen redrawn for contrast:** taken days solid black with a white bold number, missed days solid red, today a red ring, pill-free days dotted, future days plain. A legend counts taken and missed days, and "Taken today" is a black bar.
 - **Routes:** `shelfkit/inkservices/web.py` (admin API), `shelfkit/inkservices/phone.py` (tag pages).
 - **Tests:** `python ShelfKit-Server/tests/inkservices_test.py`, `python ShelfKit-Server/tests/inklayout_test.py`, and the existing `smoke.py`. All pass.
+- **Chunk 6 is done: the Develop screen** (editor, virtual tag, checkpoints, AI agent). See `ShelfKit-Server/README.md`. Counts of renders and pushes are not built.
+- **Chunk 7 is half done (2026-12-17): install, update and remove from a git link** (`shelfkit/inkservices/install.py`, `tests/apptools_test.py`). Open: one subprocess per app. An enabled app still runs inside the server.
+- **Typed settings (2026-12-17):** `config_field(type=…)` is text, time, date, number, choice or toggle, checked on save.
 
 ## Roadmap: chunks
 

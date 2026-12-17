@@ -41,6 +41,9 @@ bool eco_end_plane(uint8_t plane, uint16_t total_len);
 /* Returns true if at least one valid ECO colour stream has been accepted. */
 bool eco_has_planes(void);
 
+/** Whether a plane since eco_reset() was refused because it is not 480 x 800. */
+bool eco_wrong_size(void);
+
 /* Decodes all received ECO colour channels in 16-row bands into 2bpp BWRY and
  * streams all 96,000 bytes via epd_stream_write(). Caller must have already
  * called epd_stream_begin(). */

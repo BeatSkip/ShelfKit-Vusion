@@ -965,8 +965,7 @@
       ? `<form class="dev-ctl" data-ctl="${esc(c.id)}"><input name="v" placeholder="${esc(c.placeholder || c.label)}"
           aria-label="${esc(c.label)}"><button type="submit">${esc(c.label)}</button></form>`
       : `<button type="button" data-ctl="${esc(c.id)}">${esc(c.label)}</button>`).join("");
-    const fields = (a.config_fields || []).map((f) => `<label>${esc(f.label)}
-      <input name="${esc(f.key)}" value="${esc((vt.config || {})[f.key] ?? f.default)}"></label>`).join("");
+    const fields = (a.config_fields || []).map((f) => settingField(f, (vt.config || {})[f.key])).join("");
     box.innerHTML = `
       <div class="app-glass-head">
         <span class="app-glass-title">Virtual tag <code>FFF0</code></span>
@@ -1001,7 +1000,7 @@
         ${hasTap(a) ? '<button type="button" data-vt="open" title="Runs what an NFC tap runs">Simulate NFC tap</button>' : ""}
       </div>
       ${controls ? `<div class="dev-vt-group dev-vt-col"><span class="dev-vt-label">Phone page</span>${controls}</div>` : ""}
-      ${fields ? `<form class="dev-vt-group dev-vt-col dev-vt-config" id="dev-config"><span class="dev-vt-label">Settings for this tag</span>
+      ${fields ? `<form class="dev-vt-group dev-vt-col dev-vt-config" id="dev-vt-form" novalidate><span class="dev-vt-label">Settings for this tag</span>
         ${fields}<button type="submit">Use these settings</button></form>` : ""}
       <button type="button" class="dev-vt-reset" data-vt="reset" title="Forget the virtual tag's data and settings">Reset the virtual tag</button>
       </div>`;
@@ -1098,7 +1097,7 @@
       </section>
       <section class="dev-set-card">
         <h3>Per-tag settings</h3>
-        <p class="hint">Declared in app.py with <code>app.config_field(key, label=, default=)</code> and read with
+        <p class="hint">Declared in app.py with <code>app.config_field(key, label=, default=, type=)</code> and read with
           <code>tag.config["key"]</code>. Each tag has its own values, set on the Apps screen; the virtual tag's are on the Virtual tag tab.</p>
         ${fields ? `<table class="dev-set-fields"><thead><tr><th>Key</th><th>Label</th><th>Default</th></tr></thead><tbody>${fields}</tbody></table>`
     : '<p class="hint dev-set-none">This app declares none.</p>'}
@@ -1199,11 +1198,10 @@
       if (f.matches(".dev-ctl")) {
         e.preventDefault();
         virtual("action", { action: f.dataset.ctl, value: f.elements.v.value });
-      } else if (f.id === "dev-config") {
+      } else if (f.id === "dev-vt-form") {
         e.preventDefault();
-        const config = {};
-        for (const input of f.querySelectorAll("input[name]")) config[input.name] = input.value;
-        virtual("config", { config });
+        const config = settingValues(f);
+        if (config) virtual("config", { config });
       }
     });
     box.addEventListener("change", (e) => {

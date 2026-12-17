@@ -383,6 +383,71 @@ def test_board_from_hub(tmp: Path) -> None:
     close(app)
 
 
+def test_picture_not_shown(tmp: Path) -> None:
+    """The hub says "sent" once the tag has the frames. Whether the picture got on the glass is
+    only in the tag's next report (img=<result>/<0.1 s>)."""
+    print("a picture the tag did not show")
+    store = Store(tmp / "shown.db")
+    app, a, b = two_hubs(store)
+    seq = [0x10]
+
+    def report(hub, addr, img, fw="1.1.1-72", board="13", up=900):
+        seq[0] += 1
+        hub.say(f"POLL src={addr:04x} seq={seq[0]:02x} rssi=-60 up={up}s att=1 hubrssi=-60 vdd=0317 "
+                f"fw={fw} avg=20uA life=900d{img} board={board}")
+        before = app.tags.get(addr, 0)
+        wait_for(lambda: app.tags.get(addr, 0) > before, 1.0)
+        time.sleep(0.05)
+        return (app.state()["tag_info"][str(addr)]["push"] or {})
+
+    def failures(addr):
+        return [e[4] for e in store.events_for(f"{addr:04X}", 100) if e[3] == "fail"]
+
+    report(b, GANYMEDE, " img=3/0")
+    app.tag_push[GANYMEDE] = ("shelf.png", time.time(), None)
+    push = app.state()["tag_info"][str(GANYMEDE)]["push"]
+    check("an older report says nothing about a new push", push["error"] is None and push["shown"] is False, push)
+    push = report(b, GANYMEDE, " img=3/0")
+    check("refused for its size", "another screen size" in (push["error"] or ""), push)
+    check("it is in the tag's log", len(failures(GANYMEDE)) == 1 and "shelf.png" in failures(GANYMEDE)[0],
+          failures(GANYMEDE))
+    report(b, GANYMEDE, " img=3/0", up=4500)
+    check("the hourly repeat is not logged again", len(failures(GANYMEDE)) == 1, failures(GANYMEDE))
+    push = report(b, GANYMEDE, " img=4/0")
+    check("broken off on the way", "arrive" in (push["error"] or ""), push)
+    push = report(b, GANYMEDE, " img=2/0")
+    check("a refresh that did not finish", "refresh" in (push["error"] or ""), push)
+    push = report(b, GANYMEDE, " img=1/200")
+    check("shown after all", push["error"] is None and push["shown"] is True, push)
+    push = report(b, GANYMEDE, "")
+    check("a report after a restart of the tag leaves it at that", push["shown"] is True, push)
+    push = report(b, GANYMEDE, " img=0/0", fw="1.1.1-70")
+    check("older Ganymede firmware drops it without a reason", "firmware" in (push["error"] or ""), push)
+    app.tag_push[EUROPA] = ("x.png", time.time() - 1, None)
+    push = report(a, EUROPA, " img=0/30", fw="1.1.0-67", board="11")
+    check("Europa before -68 could not read its panel: not a failure", push["error"] is None, push)
+    push = report(a, EUROPA, " img=0/30", fw="1.1.1-71", board="11")
+    check("Europa's panel that did not react is one", "react" in (push["error"] or ""), push)
+    close(app)
+    store.close()
+
+
+def test_report_is_no_tap() -> None:
+    """Juno does not print the flag that tells a tap from an hourly report (pf=). Ganymede
+    reports in full every hour and after each refresh: no app may take that for a tap."""
+    print("a full report is not an NFC tap")
+    app, a, b = two_hubs()
+    line = ("POLL src={0:04x} seq={1:02x} rssi=-60 up={2}s att=1 hubrssi=-60 vdd=0317 "
+            "fw=1.1.1-70 avg=20uA life=900d img=1/200 board=13")
+    b.say(line.format(GANYMEDE, 1, 900))
+    wait_for(lambda: app.tags.get(GANYMEDE))
+    check("Ganymede's report is no tap", GANYMEDE not in app._tap_at, app._tap_at)
+    a.say("POLL src=0100 seq=01 rssi=-50 up=900s att=1 hubrssi=-50 vdd=0300 fw=1.1.0-49 avg=20uA life=900d img=1/150")
+    wait_for(lambda: app.tags.get(EUROPA))
+    check("a report of firmware before the flag still is", EUROPA in app._tap_at)
+    close(app)
+
+
 def test_single_hub() -> None:
     print("one hub and a tag's debug port, as before")
     PORTS.clear()
@@ -650,7 +715,8 @@ def main() -> int:
             tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         tmp = Path(folder)
         for test in (lambda: test_two_hubs(tmp), test_routing_rules,
-                     lambda: test_board_from_hub(tmp), test_single_hub,
+                     lambda: test_board_from_hub(tmp), lambda: test_picture_not_shown(tmp),
+                     test_report_is_no_tap, test_single_hub,
                      lambda: test_add_hubs(tmp), lambda: test_promote(tmp),
                      lambda: test_restart_reopens_open_panes(tmp)):
             test()

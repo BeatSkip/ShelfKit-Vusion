@@ -21,8 +21,10 @@ app = InkApp("weather", title="Weather and moon",
              description="The weather here today and the next two days, and the moon.",
              layout="layout.xml", icon="sun")
 app.config_field("place", label="Place name, as shown on the tag", default="")
-app.config_field("latitude", label="Latitude (e.g. 52.09)", default="")
-app.config_field("longitude", label="Longitude (e.g. 5.12)", default="")
+app.config_field("latitude", label="Latitude", type="number", min=-90, max=90,
+                 help="For example 52.09")
+app.config_field("longitude", label="Longitude", type="number", min=-180, max=180,
+                 help="For example 5.12")
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 CACHE_MINUTES = 25              # a little under the timer, so each run fetches once

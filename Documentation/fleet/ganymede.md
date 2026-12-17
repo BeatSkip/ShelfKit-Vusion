@@ -34,7 +34,9 @@ where the facts came from.
 ## Gotchas
 
 - A tag that has not told the server its board yet is taken as a Ganymede when Juno hears it. An
-  image of another size is dropped by the tag without a refresh, although the hub reports it sent.
+  image of another size is dropped by the tag without a refresh, although the hub reports it sent. The
+  server sees that in the tag's next report and shows **Picture not shown**; firmware from 1.1.1-72 also
+  says why (wrong size, or it did not arrive in one piece).
 - The unlock is a mass erase: the stock firmware is gone for good (the UserData page survives).
 - While locked, the stock firmware drops into EM4 fast: attach right after power-up.
 - PC06 and PA06 are **low = on**; drive no pin high into an unpowered chip.

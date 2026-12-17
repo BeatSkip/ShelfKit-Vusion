@@ -207,8 +207,8 @@ depends on the radio settings and on how many polls a tag misses, and the number
 
 ## Known gaps
 
-- **No target identity in the image.** The sender only checks that the file starts
-  with a reset jump and fits; `ota-send.py` would happily accept a hub image for a
-  tag. A build-time marker byte in the header would fix that.
+- Images carry a board ID since 1.1.0-69. The server and `ota-send.py` refuse an image for another
+  board, and the tag installs nothing that does not hold its own ID. An older image has no ID and is
+  refused too: rebuild it or flash it over the wire.
 - No resume (BEGIN always erases), no rollback to the previous image, no signature.
 - No progress feedback from the tag during the transfer beyond per-frame ACKs.

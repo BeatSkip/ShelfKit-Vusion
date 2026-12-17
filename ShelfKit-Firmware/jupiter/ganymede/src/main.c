@@ -104,8 +104,9 @@ static uint16_t img_off;
 static uint8_t  img_end_due;
 static uint8_t  ota_reboot_due;
 static uint32_t ota_reboot_t0;
-static uint8_t  img_st = 0xFFu;         /* 0=abort, 1=done, 2=timeout, 0xFF=none yet */
+static uint8_t  img_st = 0xFFu;         /* SM_IMG_ST_*, 0xFF=none yet */
 static uint16_t img_ds;
+static uint8_t  img_told;               /* this transfer's failure is already in img_st */
 
 /* Pending SPI flash / NFC dump state (handled from main loop so replies pace cleanly) */
 static uint8_t  dump_active;
@@ -130,6 +131,18 @@ static int8_t safe_temp_c(void)
 
 /* ── Image transfer ─────────────────────────────────────────────────────── */
 
+/* Not shown: the next poll tells the hub why. Only the first reason of a transfer counts,
+ * what follows it is the rest of the same image. */
+static void img_failed(uint8_t why)
+{
+    if (!img_told) {
+        img_told = 1u;
+        img_st   = why;
+        img_ds   = 0u;
+    }
+    want_ext = 1u;
+}
+
 static void img_abort(void)
 {
     if (img_mode == IMG_RAW) {
@@ -137,7 +150,7 @@ static void img_abort(void)
     }
     img_mode    = IMG_NONE;
     img_end_due = 0u;
-    img_st      = 0u;
+    img_failed(SM_IMG_ST_BROKEN);
 }
 
 static void img_begin(void)
@@ -146,6 +159,7 @@ static void img_begin(void)
         img_abort();
     }
     eco_reset();
+    img_told    = 0u;
     img_mode    = IMG_NONE;     /* first CHUNK selects RAW, first ZCHUNK selects ECO */
     img_plane   = 0u;
     img_off     = 0u;
@@ -169,6 +183,7 @@ static void img_raw_chunk(const uint8_t *m, uint8_t len)
         struct epd_info info;
         if (!epd_stream_begin(safe_temp_c(), &info)) {
             ganymede_diag.epd = info;
+            img_failed(SM_IMG_ST_NONE);
             img_abort();
             return;
         }
@@ -224,6 +239,9 @@ static void img_eco_end_plane(const uint8_t *m, uint8_t len)
     uint8_t  plane = m[1];
     uint16_t total = (uint16_t)m[2] | ((uint16_t)m[3] << 8);
     if (!eco_end_plane(plane, total)) {
+        if (eco_wrong_size()) {
+            img_failed(SM_IMG_ST_SIZE);
+        }
         img_abort();
     }
 }
@@ -237,6 +255,7 @@ static void img_finish(void)
 
     struct epd_info info = ganymede_diag.epd;
     bool ok = false;
+    uint8_t why = SM_IMG_ST_TIMEOUT;
 
     if (img_mode == IMG_RAW) {
         if (img_plane != 1u || img_off != BWRY_HALF_BYTES) {
@@ -249,16 +268,19 @@ static void img_finish(void)
         rf_rail_listen();
     } else if (img_mode == IMG_ECO) {
         img_mode = IMG_NONE;
-        if (!eco_has_planes()) {
-            img_st = 0u;
+        if (img_told || !eco_has_planes()) {    /* a lost plane: half a picture is none */
+            img_failed(SM_IMG_ST_BROKEN);
             return;
         }
         rf_rail_idle();
+        why = SM_IMG_ST_NONE;
         if (epd_stream_begin(safe_temp_c(), &info)) {
+            why = SM_IMG_ST_TIMEOUT;
             if (eco_decode_bwry()) {
                 ok = epd_stream_end(&info);
             } else {
                 epd_stream_abort();
+                why = SM_IMG_ST_BROKEN;
             }
         }
         rf_rail_listen();
@@ -268,7 +290,7 @@ static void img_finish(void)
     if (ok) {
         epd_refreshes++;
     }
-    img_st = ok ? 1u : 2u;
+    img_st = ok ? SM_IMG_ST_DONE : why;
     img_ds = (uint16_t)(info.refresh_ms / 100u);
     want_ext = 1u;
 }

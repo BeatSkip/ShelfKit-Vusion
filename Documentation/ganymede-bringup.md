@@ -376,9 +376,20 @@ hardware CRC-16. RAIL runs promiscuous with auto-ACK off; the tag filters PAN an
 software. The ShelfLink state machine and the hub's host protocol are in
 [wireless-link.md](wireless-link.md).
 
-The tag polls every 120 s by default (15 s while the hub has data, backing off to 600 s after missed
-polls). The 24-byte poll carries `SM_POLL_BOARD` = `0x13`, firmware version, supply sag, temperature and
+The tag polls every 120 s by default (15 s while the hub has data, backing off to 480 s after missed
+polls: 15 s doubled five times, so the 600 s ceiling is never reached). The 24-byte poll carries `SM_POLL_BOARD` = `0x13`, firmware version, supply sag, temperature and
 an energy estimate; it is sent after a reset, after an image refresh and hourly.
+It also says what became of the last picture (`img=<result>/<tenths of a second>` in the hub log):
+
+| Result | Meaning |
+|---|---|
+| 0 | the panel never went busy: nothing was drawn |
+| 1 | shown |
+| 2 | the panel did not finish in time |
+| 3 | refused: made for another panel size (from 1.1.1-72) |
+| 4 | did not arrive in one piece (from 1.1.1-72) |
+
+Firmware before 1.1.1-72 reports 0 for the last two as well. The codes are `SM_IMG_ST_*` in `shelfmsg.h`.
 
 ### Bench link
 
@@ -511,9 +522,12 @@ The `_ms` fields count 1 ms polls, not a timer. Multi-byte values are little end
 
 - **Power & battery measurement:** measure actual EM2 sleep current, active/RX/TX draw, and refresh
   energy on battery power (SWD unplugged, via Hubble or a uA meter) and calibrate the `main.c` model.
-- **Hardware DCDC buck & LFXO:** verify whether the board's internal EFR32FG22 DCDC buck inductor and
-  32.768 kHz LFXO crystal (PD00/PD01) are populated; enabling DCDC cuts active/radio current ~35–40%,
-  and LFXO cuts BURTC clock drift and sleep current vs LFRCO.
+- **Hardware DCDC buck & LFXO:** verify whether the board's DCDC inductor and 32.768 kHz crystal
+  (PD00/PD01) are populated. DCDC cuts active and radio current by about 35–40%, but **confirm the
+  inductor first**: switching it on without one may brown the chip out at every boot, which only SWD
+  can undo. The crystal only improves the clock's accuracy; it saves nothing worth having in sleep.
+- **Battery life:** [ganymede-power-analysis.md](ganymede-power-analysis.md) has the estimate, the
+  changes worth making and what to measure first. None of them is built yet.
 - **NFC field-detect wake:** identify the NTAG `FD` pin (likely `PA03` or `PA08`) and wire EM2 GPIO
   wake so a phone tap triggers an immediate check-in (matching Europa's `@app.on_tap` experience).
 - **Large frames & windowed transfers:** upgrade Juno (`probes/juno`) + Ganymede (`sl_efr32.c`) to

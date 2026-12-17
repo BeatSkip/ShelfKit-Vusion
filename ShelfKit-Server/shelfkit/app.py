@@ -135,7 +135,19 @@ RE_POLL_UP = re.compile(r"\bup=(\d+)s\b")
 # the tag's last panel refresh since boot (1.1.0-51+, tap polls): img=<result>/<0.1 s>,
 # result 1 = done, 0 = the panel never reacted, 2 = still busy when the wait ran out
 RE_POLL_IMG = re.compile(r"\bimg=(\d+)/(\d+)\b")
-REFRESH_RESULT = {0: "panel did not react", 1: "done", 2: "timed out"}
+REFRESH_RESULT = {0: "panel did not react", 1: "done", 2: "timed out",
+                  3: "refused, made for another screen size", 4: "broken off, not all of it arrived"}
+# ... and why the picture of the last push is not on the glass, for the Fleet screen
+NOT_SHOWN = {
+    0: "The tag's panel did not react, so it still shows the old picture.",
+    2: "The tag's panel did not finish its refresh in time. The picture may be incomplete.",
+    3: "The tag refused the picture: it was made for another screen size.",
+    4: "The picture did not arrive in one piece, so the tag kept the old one. Send it again.",
+}
+NOT_SHOWN_OLD_GANYMEDE = ("The tag dropped the picture, and its firmware cannot say why. "
+                          "Update it to 1.1.1-72 or newer to find out.")
+IMG_WHY_FW = (1, 1, 1, 72)      # Ganymede from this build says why
+BUSY_FIX_FW = (1, 1, 0, 68)     # Europa before this could not read its panel: 0 means nothing
 # A tap on the tag (any phone or NFC reader near it) makes the tag poll at once with the
 # fw= report (jupiter/europa/src/main.c, nfc_info). The only other poll with it is the first after a
 # reset, about a second after boot, so an fw= poll from a tag that has been up a while is a
@@ -364,6 +376,8 @@ class App:
         self._tap_at: dict[int, float] = {}
         # name, when, render key (the key lets the Fleet show the frame as a thumb)
         self.tag_push: dict[int, tuple[str, float, str | None]] = {}
+        # what the tag said about the picture of that push: (error or None, when it said so)
+        self.tag_shown: dict[int, tuple[str | None, float]] = {}
         # Editable per tag: alias, notes, and fleet-map position
         self.tag_meta: dict[int, dict] = {}
         self.send_to: int | None = None
@@ -911,6 +925,7 @@ class App:
         counted: int | None = None
         hub_booted = False
         fw_event = None
+        shown_event = None
         fw_store = None
         volt_store = None
         radio_store = None
@@ -957,6 +972,10 @@ class App:
                 flags = RE_POLL_RADIO.search(text)
                 pf_tap = (bool(int(flags.group(2), 16) & SM_PF_TAP)
                           if flags and RE_POLL_LOAD.search(text) else None)
+                if flags is None and RE_POLL_BOARD.search(text):
+                    # Juno and Mariner leave the flags out, and no tag of theirs reports taps:
+                    # this is the report after a refresh or the hourly one
+                    pf_tap = False
                 prev_fw = self.tag_fw.get(addr)
                 if self._is_tap(addr, fw is not None,
                                 int(up_seen.group(1)) if up_seen else None, " dup" in text,
@@ -997,6 +1016,12 @@ class App:
                         result = int(img.group(1))
                         refresh = (f", last refresh {REFRESH_RESULT.get(result, result)}"
                                    f" in {int(img.group(2)) / 10:.1f} s")
+                        why = self._not_shown(addr, result, text, (major, minor, patch, build))
+                        push, told = self.tag_push.get(addr), self.tag_shown.get(addr)
+                        if push is not None and why is not False:
+                            if why and (told is None or told[1] < push[1] or told[0] != why):
+                                shown_event = ("fail", f"{addr:04X}", f"{push[0]} is not on the screen. {why}")
+                            self.tag_shown[addr] = (why, time.time())
                     fw_event = None if hourly else ("firmware", f"{addr:04X}",
                                 f"{major}.{minor}.{patch}-{build}, avg {avg} uA, ~{life} d"
                                 + (f", up {uptime_text(uptime)}" if uptime is not None else "")
@@ -1097,6 +1122,8 @@ class App:
             self.store.add_voltage(hex_id, vraw, at, **extra)   # every reading, for the history chart
         if fw_event is not None:
             self._event(*fw_event)
+        if shown_event is not None:
+            self._event(*shown_event)
         if installed is not None:
             self._event(*installed)
         if tap is not None:
@@ -1107,6 +1134,19 @@ class App:
                                  daemon=True).start()
         if learn:
             self._learn_boot_state(key)
+
+    def _not_shown(self, addr: int, result: int, text: str, fw: tuple) -> str | None | bool:
+        """Why the last picture is not on the glass, None when it is, False when the report
+        does not tell. `result`: the tag's img= code (shelfmsg.h SM_POLL_IMG_ST)."""
+        if result == 1:
+            return None
+        if result == 0:
+            board = RE_POLL_BOARD.search(text)
+            if (int(board.group(1), 16) if board else self._board_of(addr)) == 0x13:
+                return NOT_SHOWN_OLD_GANYMEDE if fw < IMG_WHY_FW else NOT_SHOWN[0]
+            if fw < BUSY_FIX_FW:
+                return False
+        return NOT_SHOWN.get(result, False)
 
     def _is_tap(self, addr: int, extended: bool, uptime: int | None, dup: bool,
                 now: float | None = None, pf_tap: bool | None = None) -> bool:
@@ -1457,6 +1497,9 @@ class App:
             pane_states = [self._pane_state(key, counts) for key in self.keys]
             for addr, count in self.tags.items():
                 push = self.tag_push.get(addr)
+                told = self.tag_shown.get(addr)
+                if told is not None and (push is None or told[1] <= push[1]):
+                    told = None                     # about an earlier picture
                 meta = self.tag_meta.get(addr) or {}
                 detail[str(addr)] = {
                     "count": count,
@@ -1514,6 +1557,9 @@ class App:
                             "thumb": (
                                 f"/api/preview.png?t={push[2]}&kind=device" if push[2] else None
                             ),
+                            # from the tag's report since: is it on the glass, and if not, why
+                            "shown": told is not None and told[0] is None,
+                            "error": told[0] if told is not None else None,
                         }
                         if push is not None
                         else None
@@ -2783,6 +2829,7 @@ class App:
                 self.tags.pop(addr, None)
                 self.tag_seen.pop(addr, None)
                 self.tag_push.pop(addr, None)
+                self.tag_shown.pop(addr, None)
                 self.tag_meta.pop(addr, None)
                 self.tag_hub.pop(addr, None)
                 self._tag_hub_at.pop(addr, None)
@@ -3396,7 +3443,7 @@ class App:
     def _rename_tag(self, old: int, new: int) -> None:
         """Re-key every in-memory table and the stored row after an assignment."""
         with self.lock:
-            for table in (self.tags, self.tag_seen, self.tag_push, self.tag_meta, self.tag_fw,
+            for table in (self.tags, self.tag_seen, self.tag_push, self.tag_shown, self.tag_meta, self.tag_fw,
                           self.tag_hub, self._tag_hub_at):
                 if old in table:
                     table[new] = table.pop(old)

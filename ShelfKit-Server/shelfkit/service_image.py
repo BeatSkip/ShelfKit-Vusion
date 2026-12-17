@@ -37,11 +37,10 @@ RED = (255, 0, 0)
 YELLOW = (255, 255, 0)
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
-FONT_DIRS = (Path(r"C:\Windows\Fonts"), Path("/usr/share/fonts/truetype/dejavu"),
-             Path("/usr/share/fonts/TTF"))
-MONO_FONTS = ("consolab.ttf", "consola.ttf", "DejaVuSansMono-Bold.ttf", "DejaVuSansMono.ttf")
-SANS_FONTS = ("tahomabd.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf")
-TEXT_FONTS = ("tahoma.ttf", "arial.ttf", "DejaVuSans.ttf")
+# DejaVu 2.37, shipped with the server, so a screen is the same picture on every machine.
+FONT_DIR = Path(__file__).resolve().parent / "fonts"
+FONT_FILES = {(False, False): "DejaVuSansCondensed.ttf", (False, True): "DejaVuSansCondensed-Bold.ttf",
+              (True, False): "DejaVuSansMono.ttf", (True, True): "DejaVuSansMono-Bold.ttf"}
 
 
 # ── Fleet planet & moon metadata (kept in step with shelfboard.h) ─────────────
@@ -134,20 +133,9 @@ def board_meta(board_id: int | None, display: displays.DisplayPreset | None = No
 # ── Fonts and text helpers ────────────────────────────────────────────────────
 
 def font(size: int, mono: bool = False, bold: bool = True) -> ImageFont.ImageFont:
-    """A hinted scalable font if one can be found, else Pillow's built-in one."""
-    for name in MONO_FONTS if mono else SANS_FONTS if bold else TEXT_FONTS:
-        for folder in FONT_DIRS:
-            path = folder / name
-            if path.is_file():
-                try:    # BASIC layout: whole-pixel advances, no kerning blur
-                    return ImageFont.truetype(str(path), size,
-                                              layout_engine=ImageFont.Layout.BASIC)
-                except OSError:
-                    continue
-    try:                        # Pillow >= 10.1 can scale the built-in font
-        return ImageFont.load_default(size=size)
-    except TypeError:           # older Pillow: the fixed bitmap font
-        return ImageFont.load_default()
+    """One of the bundled fonts, hinted. BASIC layout: whole-pixel advances, no kerning blur."""
+    return ImageFont.truetype(str(FONT_DIR / FONT_FILES[bool(mono), bool(bold)]), size,
+                              layout_engine=ImageFont.Layout.BASIC)
 
 
 _font = font        # kept for hub_display.py and stats_image.py

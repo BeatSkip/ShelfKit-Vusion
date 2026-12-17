@@ -16,10 +16,15 @@ All on the server's one port. The admin routes are meant for `127.0.0.1` only. A
 | `POST /api/inkapps/disable` | `{app}` | Stops the app on every tag and stops importing it; files and data stay. Returns `{ok, stopped}`. |
 | `POST /api/inkapps/enable` | `{app}` | Imports it again. Returns `{ok, error}` (error: it did not load). |
 | `POST /api/inkapps/create` | `{id, title, description, icon, draw, orientation, timer_minutes (1..43200), on_open, fields, buttons, dry_run?}` | The New app wizard (`inkservices/scaffold.py`): writes `inkapps/<id>/app.py` (+ `layout.xml`) and loads it. With `dry_run`: only returns `{files}`. |
+| `POST /api/inkapps/install/look` | `{url}` | Fetches a git link (https) and lists the apps in it. Writes nothing to `inkapps/`. Returns a `job`. |
+| `POST /api/inkapps/install` | `{job, app}` | Installs that app **disabled**; nothing is run |
+| `POST /api/inkapps/update/check` | `{app}` | The changes between the installed app and its source, plus the files the owner changed |
+| `POST /api/inkapps/update` | `{job}` | Checkpoint, then writes the new files; data is kept |
+| `POST /api/inkapps/remove` | `{app}` | Moves the folder to `data/removed-apps/`, deletes its variables and secrets |
 | `POST /api/inkapps/orientation` | `{app, orientation}` | The Apps page's Screen card: `portrait`, `landscape`, `portrait-flipped`, `landscape-flipped`, or `""` for what the app says. Redraws the app's tags. |
 | `POST /api/inkapps/bind` | `{tag, app, config?}` | Puts the app on the tag: runs its timers, renders, pushes. Returns `{ok, pushed, skipped}` or `{ok:false, error}`. |
 | `POST /api/inkapps/unbind` | `{tag}` | Stops the app on that tag (its data is kept) |
-| `POST /api/inkapps/config` | `{tag, config}` | Saves the tag's settings, then refreshes |
+| `POST /api/inkapps/config` | `{tag, config}` | Saves the tag's settings, then refreshes. `{ok: false, error}` when a value doesn't fit its field |
 | `POST /api/inkapps/action` | `{tag, action, value?}` | Runs a button or text control as the phone would |
 | `POST /api/inkapps/open` | `{tag}` | Simulates an NFC tap (`on_tap`, then `on_open`) |
 | `POST /api/inkapps/refresh` | `{tag, force?}` | Runs the timers, redraws and sends if changed. With `force`: redraws and sends, without timers. |
@@ -34,7 +39,7 @@ What one entry of `GET /api/inkapps` `apps[]` looks like (from `InkApp.describe(
 {"id": "hello", "title": "Hello", "description": "…",
  "controls": [{"id": "press-me", "kind": "button", "label": "Press me", "placeholder": ""},
               {"id": "message", "kind": "text", "label": "Message", "placeholder": "…"}],
- "config_fields": [{"key": "greeting", "label": "Greeting", "default": "Hello!"}],
+ "config_fields": [{"key": "greeting", "label": "Greeting", "default": "Hello!", "type": "text", …}],
  "icon": "message", "disabled": false, "installed_at": 1794409966.5,
  "has_render": true, "layout": "layout.xml", "has_on_open": false, "has_on_tap": false,
  "timers": [{"id": "update", "minutes": 30}],
@@ -67,14 +72,12 @@ Related server APIs a UI may want:
 
 The pages enforce a same-site check (Host / X-Forwarded-Host) and cap form bodies at 16 KB. An unbound tag shows "No app runs on this tag yet".
 
+The Develop screen's routes (`/api/dev/*`: files, save, checkpoints, virtual tag, agent) are listed in `ShelfKit-Server/README.md` under "AI services".
+
 ## Not there yet (no route exists)
 
 None of these exist yet:
-- editing or saving code or a layout from the UI
-- installing from git, updating or deleting an app
-- versions
 - statistics (renders, pushes, skipped duplicates, errors)
 - a persisted log
-- AI layout chat (`/api/layout/chat` is planned)
 - AI safety review
 - browsing an app's own tables

@@ -218,17 +218,16 @@ as an agent skill. It contains:
 
 ## 6. Fonts
 
-"Sharp everywhere" needs the same fonts everywhere, so the project ships them:
+"Sharp everywhere" needs the same fonts everywhere, so the project ships them in
+`ShelfKit-Server/shelfkit/fonts/` (DejaVu 2.37, with its licence) and uses no others:
 
-- **pixel:** a true bitmap-style font for 8–16 px (for example Terminus or Spleen,
-  both freely licensed). Pixel-perfect by construction.
-- **sans:** a hinted TTF with a good 1-bit rendering at 11–48 px (DejaVu Sans, freely
-  licensed). Allowed sizes are picked by rendering each candidate size and checking it
-  on a real panel once.
-- **mono:** DejaVu Sans Mono, for IDs and numbers.
+- **sans:** DejaVu Sans Condensed, regular and bold
+- **mono:** DejaVu Sans Mono, regular and bold, for IDs and numbers
 
-Licences are to be checked before anything is added to the repo. The current service
-label keeps using system fonts (Tahoma/Consolas) until it is moved onto InkLayout.
+The service label and Python-drawn apps use the same files (`service_image.font`), so a
+picture is the same on every server.
+
+Still planned: a **pixel** font, a true bitmap one for 8–16 px (for example Terminus or Spleen).
 
 ---
 
@@ -259,9 +258,8 @@ label keeps using system fonts (Tahoma/Consolas) until it is moved onto InkLayou
   - `python -m shelfkit.inklayout render layout.xml [--data d.json] [--out screen.png]` renders a layout and prints its diagnostics and boxes.
 
 **Not yet:**
-- `<image>`
-- The `pixel` font, bundled fonts and per-font size lists. System fonts (Tahoma/Consolas/DejaVu) are used for now, so rendering can still differ between servers, and so can the skill file's characters-per-line table.
-- L4: the model adapter and `/api/layout/chat`
+- The `pixel` font, and a list of allowed sizes per font checked on a panel (one list serves both fonts now)
+- L4 as specified (`/api/layout/chat`). The Develop screen's agent writes layouts and gets the renderer's errors back to fix, which covers the same need.
 
 **Skill-file rule learned in the playground:** don't put text on a pattern. It is unreadable on the panel. Use a solid background with a contrasting text colour.
 

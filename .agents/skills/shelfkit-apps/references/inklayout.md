@@ -51,9 +51,10 @@ Built:
 - Most of L2: bindings, repeat, if, icons, bar, image (sprites), chart
 - L3: the skill file
 
+Fonts are bundled (`shelfkit/fonts/`, DejaVu), so output is the same on every machine.
+
 Not built:
-- `<image>`
-- Bundled fonts (system Tahoma/Consolas/DejaVu are used, so output can differ between machines)
+- The `pixel` font and a checked size list per font
 - **L4, the AI chat loop:** a model adapter and `POST /api/layout/chat` with automatic fix rounds. Its UI was meant to be the Dev tab's Design pane.
 
 ## The planned AI loop (InkLayout §4)

@@ -159,6 +159,13 @@ static uint8_t get_sym(struct eco_rd *r)
 
 /* ── Header parser (supports both N = 1 per-plane and native N >= 1) ───── */
 
+static bool wrong_size;     /* since eco_reset(): a stream was made for another panel */
+
+bool eco_wrong_size(void)
+{
+    return wrong_size;
+}
+
 static bool parse_stream(uint8_t plane, uint16_t start, uint16_t len)
 {
     struct eco_rd r;
@@ -170,7 +177,13 @@ static bool parse_stream(uint8_t plane, uint16_t start, uint16_t len)
     r.err     = 0u;
 
     r.alpha = (uint8_t)(get_bits(&r, 2u) + 1u);
-    if (get_varint(&r) != ECO_W || get_varint(&r) != ECO_H) {
+    uint32_t w = get_varint(&r);
+    uint32_t h = get_varint(&r);
+    if (r.err) {
+        return false;
+    }
+    if (w != ECO_W || h != ECO_H) {
+        wrong_size = true;
         return false;
     }
     if (!get_bit(&r)) {
@@ -405,6 +418,7 @@ void eco_reset(void)
     cur_plane = -1;
     cur_start = 0u;
     cur_len   = 0u;
+    wrong_size = false;
     for (uint8_t i = 0; i < ECO_MAX_COLOURS; i++) {
         ec[i].valid = 0u;
         ec[i].mtf_p = 0u;

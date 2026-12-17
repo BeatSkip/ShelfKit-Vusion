@@ -43,7 +43,12 @@
 /* From 1.1.0-51 (len SM_POLL_EXT2_LEN): the last image refresh since boot. Older tags send
  * SM_POLL_EXT_LEN bytes and the hub prints these only when they are there. */
 #define SM_POLL_EXT2_LEN    18
-#define SM_POLL_IMG_ST      15      /* EPD_BUSY_*: 0 none, 1 done, 2 timeout; 0xFF = no image yet */
+#define SM_POLL_IMG_ST      15      /* how the last image went: SM_IMG_ST_*; 0xFF = no image yet */
+#define SM_IMG_ST_NONE      0       /* EPD_BUSY_*: the panel did not react */
+#define SM_IMG_ST_DONE      1       /* ... refreshed */
+#define SM_IMG_ST_TIMEOUT   2       /* ... did not finish in time */
+#define SM_IMG_ST_SIZE      3       /* refused: made for another screen size (Ganymede, 1.1.1-72) */
+#define SM_IMG_ST_BROKEN    4       /* dropped: chunks missing or damaged (Ganymede, 1.1.1-72) */
 #define SM_POLL_IMG_DS_LO   16      /* how long that refresh took, in 0.1 s */
 #define SM_POLL_IMG_DS_HI   17
 /* From 1.1.0-63 (len SM_POLL_EXT3_LEN): the stored radio profile and settings. */

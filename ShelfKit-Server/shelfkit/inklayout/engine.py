@@ -32,8 +32,8 @@ from .expr import MISSING, ExprError, as_text, evaluate, interpolate
 MAX_SOURCE = 64 * 1024
 MAX_NODES = 3000
 
-# Font sizes that are drawn without anti-aliasing. To be narrowed per font once the
-# fonts are bundled and each size has been checked on a panel (InkLayout.md §6).
+# Font sizes that are drawn without anti-aliasing. To be narrowed per font once
+# each size has been checked on a panel (InkLayout.md §6).
 ALLOWED_SIZES = (10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64, 72, 96)
 MIN_SHRINK = 10
 FONTS = ("sans", "mono")

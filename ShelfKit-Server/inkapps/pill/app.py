@@ -21,9 +21,10 @@ from shelfkit.inkservices import InkApp
 app = InkApp("pill", title="Pill tracker",
              description="Tap the tag with your phone when you take your pill.",
              layout="layout.xml", icon="pill")
-app.config_field("remind_at", label="Remind after (HH:MM)", default="20:00")
-app.config_field("pack_start", label="First day of the current pack (YYYY-MM-DD)", default="")
-app.config_field("break_days", label="Pill-free days per 28-day pack (0 or 7)", default="0")
+app.config_field("remind_at", label="Remind after", default="20:00", type="time")
+app.config_field("pack_start", label="First day of the current pack", type="date")
+app.config_field("break_days", label="Pill-free days per 28-day pack", default="0",
+                 type="number", min=0, max=27, step=1, help="Usually 7, or 0 for a pack without a break")
 
 KEEP = 400                      # pills remembered (over a year)
 WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"]

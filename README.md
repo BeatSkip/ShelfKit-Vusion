@@ -56,7 +56,7 @@ from shelfkit.inkservices import InkApp
 
 app = InkApp("hello", title="Hello", description="A counter and a message, set from your phone",
              layout="layout.xml")
-app.config_field("greeting", label="Greeting", default="Hello!")
+app.config_field("greeting", label="Greeting", default="Hello!")   # also: time, date, number, choice, toggle
 
 @app.data
 def data(tag):
@@ -303,6 +303,7 @@ web pages are the app.
 | [nfc-field-detect.md](Documentation/nfc-field-detect.md) | NFC wake-on-field: pin, EEPROM config, findings |
 | [fleet/README.md](Documentation/fleet/README.md) | **Every board by fleet name** (Europa, Io, Ganymede, Galileo, Juno, Voyager, Hubble...): which firmware, release file, programmer and hub each one needs; one page per board |
 | [ganymede-bringup.md](Documentation/ganymede-bringup.md) | Ganymede 7.4" BWRY (EFR32FG22) bring-up, SWD unlock/flashing, RAIL, multi-colour ECO, EM2 sleep and 24-bit OTA guide |
+| [ganymede-power-analysis.md](Documentation/ganymede-power-analysis.md) | Ganymede battery life: estimate, possible savings, what to measure first |
 | [signal-list.md](Documentation/signal-list.md) | Pin map of the Vusion board |
 | [ShelfKit-Server/README.md](ShelfKit-Server/README.md) | The web app in depth: screens, pipeline, API, compression |
 | [tooling/README.md](ShelfKit-Firmware/tooling/README.md) | Building, flashing, OTA sending, ID assignment, flash read-back |

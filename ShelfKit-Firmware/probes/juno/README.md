@@ -2,7 +2,8 @@
 
 > Fleet name: **Juno**. Board card and which firmware goes where: [Documentation/fleet/juno.md](../../../Documentation/fleet/juno.md)
 
-**Status: builds, not yet run on hardware.** The hub for the EFR32FG22 tags (SES-imagotag
+**Status: in use.** Juno-1 serves the Ganymede tags: check-ins, multi-colour pictures and wireless
+firmware updates all work over it (2026-12-15). The hub for the EFR32FG22 tags (SES-imagotag
 V300 7.4" BWRY, see [Documentation/fleet/ganymede.md](../../../Documentation/fleet/ganymede.md))
 on a TI **CC2531** USB dongle (CC2531EMK or a clone, the common Zigbee sniffer stick).
 
@@ -79,5 +80,6 @@ stick ran before, e.g. Z-Stack or the sniffer firmware):
 
 ## Next steps
 
-1. Flash a stick, check enumeration (COM port), `P` → `PONG`, `V` → banner.
-2. Second stick as a sniffer, or the FG22 tag firmware with RAIL 802.15.4 on channel 25.
+1. Larger frames: 802.15.4 allows about 100 bytes of payload, ShelfLink sends 32. See the open items in
+   the [Ganymede bring-up guide](../../../Documentation/ganymede-bringup.md).
+2. Juno-2, the second stick, has not been flashed yet.

@@ -325,6 +325,48 @@
     renderLive(a);
   }
 
+  // One setting of an app as a form row: the input its type asks for. Also on the Develop screen.
+  // value: what is stored ("" or undefined: nothing, so the default applies and is shown as a hint).
+  function settingField(f, value) {
+    const name = `name="${esc(f.key)}"`;
+    const has = value !== undefined && value !== null && value !== "";
+    const help = f.help ? `<span class="hint">${esc(f.help)}</span>` : "";
+    if (f.type === "toggle") {
+      const on = has ? value === true || value === "true" : f.default === true;
+      return `<label class="app-toggle"><input type="checkbox" ${name}${on ? " checked" : ""}> ${esc(f.label)}</label>${help}`;
+    }
+    const was = f.default !== "" && f.default != null ? String(f.default) : "";
+    let input;
+    if (f.type === "choice") {
+      const shown = (f.options.find(([v]) => v === was) || [, was])[1];
+      input = `<select ${name}><option value="">${was ? `Default (${esc(shown)})` : "Not set"}</option>${f.options.map(([v, l]) =>
+        `<option value="${esc(v)}"${has && String(value) === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+    } else {
+      const kind = { time: "time", date: "date", number: "number" }[f.type] || "text";
+      const limits = kind === "number" ? ["min", "max"].map((k) => (f[k] != null ? ` ${k}="${f[k]}"` : "")).join("")
+        + ` step="${f.step != null ? f.step : "any"}"` : "";
+      // a time or date input shows no placeholder, so its default is said in words
+      input = `<input type="${kind}" ${name}${limits} spellcheck="false" placeholder="${esc(was)}" value="${has ? esc(value) : ""}">`
+        + (was && (kind === "time" || kind === "date") ? `<span class="hint">${esc(was)} when left empty</span>` : "");
+    }
+    return `<label>${esc(f.label)}${input}</label>${help}`;
+  }
+  // What the form holds, as the server takes it. null: the browser found a value that does not fit
+  // (and has said so next to it).
+  function settingValues(form) {
+    if (!form.reportValidity()) return null;
+    const config = {};
+    for (const x of form.querySelectorAll("input[name], select[name]")) {
+      if (x.type === "checkbox") config[x.name] = x.checked;
+      else if (x.value !== "") config[x.name] = x.value;       // empty: the app's default
+    }
+    return config;
+  }
+  window.settingField = settingField;
+  window.settingValues = settingValues;
+  const defaultText = (f) => (f.type === "toggle" ? (f.default ? "on" : "off")
+    : f.type === "choice" ? (f.options.find(([v]) => v === f.default) || [, f.default])[1] : f.default);
+
   const CHECK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
   const DOTS = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
 
@@ -355,7 +397,7 @@
     '<button type="button" data-run>Choose tags</button>', true));
     if (a.config_fields.length) {
       out.push(appCard("Settings for each tag",
-        a.config_fields.map((f) => esc(f.label) + (f.default !== "" && f.default != null ? ` (default ${esc(f.default)})` : "")).join("<br>"),
+        a.config_fields.map((f) => esc(f.label) + (f.default !== "" && f.default != null ? ` (default ${esc(defaultText(f))})` : "")).join("<br>"),
         tag ? '<button type="button" data-edit>Edit</button>' : ""));
     }
     const buttons = a.controls.filter((x) => x.kind === "button").map((x) => esc(x.label));
@@ -404,7 +446,8 @@
     const main = [];
     if (a.disabled) {
       main.push(`<p class="app-note">A disabled app runs on no tag and its code is not loaded. Its files, settings and
-        stored data stay in <code>inkapps/${esc(a.id)}/</code>.</p>`);
+        stored data stay in <code>inkapps/${esc(a.id)}/</code>.${a.source ? ` ${TRUST}<br><br>
+        <button type="button" data-read>Read its code</button>` : ""}</p>`);
     } else if (a.error) {
       main.push(`<pre class="app-error">${esc(a.error)}</pre>
         <p class="hint">Fix the app in <code>inkapps/${esc(a.id)}/</code>, then press Reload apps.
@@ -413,6 +456,11 @@
     const cards = live ? cardsHtml(a, tag) : [];
     cards.push(appCard("Files", `<code>inkapps/${esc(a.id)}/</code><br>${a.disabled ? "Not loaded"
       : a.error ? "Did not load" : a.layout ? `Drawn from ${esc(a.layout)}` : "Draws in Python"}<br>Installed ${dateText(a.installed_at)}`));
+    if (a.source) {
+      cards.push(appCard("Came from", `<a href="${esc(sourceLink(a.source))}" target="_blank" rel="noopener">${esc(a.source.url.replace("https://", ""))}</a><br>${
+        a.source.path ? `Folder <code>${esc(a.source.path)}</code><br>` : ""}Version <code>${esc(a.source.commit.slice(0, 8))}</code>, ${dateText(a.source.at)}`,
+      '<button type="button" data-update>Check for updates</button>'));
+    }
     main.push(`<div class="app-cards">${cards.join("")}</div>`);
     if (live) main.push(tag ? tagPanel(a, tag) : '<p id="app-msg" class="app-msg" role="status"></p>');
     main.push(`
@@ -469,10 +517,7 @@
   }
 
   function tagPanel(a, tag) {
-    const fields = a.config_fields.map((f) => `
-      <label>${esc(f.label)}
-        <input name="${esc(f.key)}" type="text" spellcheck="false" placeholder="${esc(f.default)}">
-      </label>`).join("");
+    const fields = a.config_fields.length;
     const controls = a.controls.map((c) => (c.kind === "button"
       ? `<button type="button" data-act="${esc(c.id)}">${esc(c.label)}</button>`
       : `<span class="app-text"><input type="text" data-text="${esc(c.id)}" maxlength="500"
@@ -493,7 +538,7 @@
         <p id="app-msg" class="app-msg" role="status"></p>
         <div class="app-tagpanel-cols">
           ${fields ? `<form id="app-config" class="app-fields" novalidate>
-            <h4>Settings for this tag</h4>${fields}
+            <h4>Settings for this tag</h4><div class="app-fields" id="app-config-fields"></div>
             <button type="submit">Save settings</button></form>` : ""}
           ${controls ? `<div class="app-controls">
             <h4>Try the phone page</h4>
@@ -503,6 +548,132 @@
           <button type="button" data-nfc="${tag}"
             title="Write this link to the tag's NFC chip over the radio, at its next check-in. It is read back afterwards.">Write to the tag</button>`}</p>
       </section>`;
+  }
+
+  const TRUST = "An app runs inside the server and can do everything the server can, so only enable one you trust.";
+  const sourceLink = (s) => (/^https:\/\/github\.com\//.test(s.url) && s.path
+    ? `${s.url}/tree/${s.ref || "HEAD"}/${s.path}` : s.url);
+  const kb = (bytes) => (bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`);
+
+  // ── install, update, remove ────────────────────────────────────────────────
+  // Fetching a repository takes seconds: the button says so, and errors stay in the sheet.
+  async function fetching(button, text, path, body) {
+    const was = button.textContent;
+    const err = $("apps-sheet").querySelector(".apps-sheet-err");
+    if (err) err.textContent = "";
+    button.disabled = true;
+    button.textContent = text;
+    try {
+      const r = await api(path, body);
+      if (!r.ok) throw new Error(r.error);
+      return r;
+    } catch (e) {
+      if (err && err.isConnected) err.textContent = e.message;
+      else toast(e.message, true);
+      return null;
+    } finally {
+      button.disabled = false;
+      button.textContent = was;
+    }
+  }
+
+  function askInstall() {
+    sheet(`<h3>Install an app</h3>
+      <form id="apps-install-form" class="app-fields" novalidate>
+        <label>Link to the app or its repository
+          <input type="url" id="apps-install-url" spellcheck="false" autocomplete="off" placeholder="https://github.com/name/repository"></label>
+        <p class="hint">A link to a folder on GitHub works too. Nothing is installed until you have seen what is there.</p>
+      </form>
+      <p class="warning apps-sheet-err" role="alert"></p>
+      <div class="apps-sheet-actions"><button type="button" data-x>Cancel</button>
+        <button type="submit" form="apps-install-form" class="primary" id="apps-install-look">Look it up</button></div>`, () => {});
+    $("apps-install-url").focus();
+    $("apps-install-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const r = await fetching($("apps-install-look"), "Looking…", "/api/inkapps/install/look", { url: $("apps-install-url").value });
+      if (r && !$("apps-sheet").hidden) pickInstall(r);
+    });
+  }
+
+  function pickInstall(found) {
+    const files = (list) => list.map((f) => `<details class="tool"><summary>${esc(f.name)}</summary>
+      <pre class="json wiz-code">${esc(f.text)}</pre></details>`).join("");
+    sheet(`<h3>${found.apps.length === 1 ? "One app" : plural(found.apps.length, "app", "apps")} in ${esc(found.url.replace("https://", ""))}</h3>
+      <p class="hint">${TRUST} An installed app starts disabled: none of its code runs until you enable it.</p>
+      <div class="apps-found">${found.apps.map((a) => `<section class="apps-found-app">
+        <div class="row"><b>${esc(a.title)}</b><code>${esc(a.id)}</code><span class="grow"></span>
+          ${a.installed ? '<span class="hint">Already installed</span>'
+    : `<button type="button" class="primary" data-install="${esc(a.id)}">Install</button>`}</div>
+        ${a.description ? `<p>${esc(a.description)}</p>` : ""}
+        <p class="hint">${a.path ? `Folder <code>${esc(a.path)}</code>, ` : ""}${plural(a.names.length, "file", "files")}, ${kb(a.size)}</p>
+        ${a.missing.length ? `<p class="warning">Needs Python packages this server does not have: ${esc(a.missing.join(", "))}.</p>` : ""}
+        ${files(a.files)}</section>`).join("")}</div>
+      ${found.notes.length ? `<p class="hint">Left out: ${found.notes.map(esc).join("; ")}.</p>` : ""}
+      <p class="warning apps-sheet-err" role="alert"></p>
+      <div class="apps-sheet-actions"><button type="button" data-x>Close</button></div>`, async (event) => {
+      const b = event.target.closest("[data-install]");
+      if (!b) return;
+      const r = await fetching(b, "Installing…", "/api/inkapps/install", { job: found.job, app: b.dataset.install });
+      if (!r) return;
+      closeSheet();
+      toast("Installed, and disabled for now. Enable it when you are happy with it.");
+      await load();
+      openApp(r.id);
+    });
+  }
+
+  async function askUpdate(id, button) {
+    const r = await fetching(button, "Checking…", "/api/inkapps/update/check", { app: id });
+    if (!r || A.view !== id) return;
+    if (r.current) { toast("This is the newest version."); return; }
+    const a = appOf(id);
+    const words = { changed: "Changed", added: "New", removed: "Removed" };
+    const lost = r.changes.filter((c) => c.edited).map((c) => c.name);
+    sheet(`<h3>Update ${esc(a.title)}?</h3>
+      <p class="hint">Version ${esc(r.was.slice(0, 8))} to ${esc(r.commit.slice(0, 8))}. Settings and stored data stay.${
+  a.disabled ? "" : " The new code runs as soon as you update."}</p>
+      ${lost.length ? `<p class="warning">You changed ${esc(lost.join(", "))} yourself, and the update replaces that.
+        Your version of text files stays available as a checkpoint on the Develop screen.</p>` : ""}
+      ${r.missing.length ? `<p class="warning">Needs Python packages this server does not have: ${esc(r.missing.join(", "))}.</p>` : ""}
+      <div class="apps-code">${r.changes.map((c, i) => `<details class="tool" ${i === 0 ? "open" : ""}>
+        <summary>${words[c.kind]}: ${esc(c.name)}</summary><pre class="json wiz-code">${esc(c.diff) || "Not a text file."}</pre></details>`).join("")}</div>
+      <p class="warning apps-sheet-err" role="alert"></p>
+      <div class="apps-sheet-actions"><button type="button" data-x>Cancel</button>
+        <button type="button" class="primary" data-ok>Update</button></div>`, async (event) => {
+      const ok = event.target.closest("[data-ok]");
+      if (!ok) return;
+      const u = await fetching(ok, "Updating…", "/api/inkapps/update", { job: r.job });
+      if (!u) return;
+      closeSheet();
+      toast(u.error ? `Updated, but it did not load: ${u.error}. The old version is a checkpoint on the Develop screen.`
+        : u.pushed ? `Updated. ${plural(u.pushed, "tag gets", "tags get")} a new screen at the next check-in.` : "Updated.", Boolean(u.error));
+      A.bump += 1;
+      A.shape = "";
+      await load();
+    });
+  }
+
+  function askRemove(id) {
+    const a = appOf(id);
+    sheet(`<h3>Remove ${esc(a.title)}?</h3>
+      <p class="hint">${a.tags.length ? `It stops on ${esc(a.tags.map(tagName).join(", "))}, which keep${a.tags.length === 1 ? "s" : ""} the last picture. ` : ""}
+        Its folder, with its code and stored data, moves to <code>data/removed-apps/</code>. Its variables and secrets are
+        deleted. To only switch it off, disable it instead.</p>
+      <p class="warning apps-sheet-err" role="alert"></p>
+      <div class="apps-sheet-actions"><button type="button" data-x>Cancel</button>
+        <button type="button" class="danger armed" data-ok>Remove app</button></div>`, async (event) => {
+      const ok = event.target.closest("[data-ok]");
+      if (!ok) return;
+      const r = await fetching(ok, "Removing…", "/api/inkapps/remove", { app: id });
+      if (!r) { load(); return; }
+      closeSheet();
+      A.items = A.items.filter((x) => x !== id);
+      A.items.forEach((x) => { if (isGroup(x)) x.apps = x.apps.filter((k) => k !== id); });
+      saveGrid();
+      toast(`${a.title} is removed. Its files are in data/removed-apps/.`);
+      if (A.view === id) goHome();
+      await load();
+    });
   }
 
   async function showCode(app) {
@@ -545,11 +716,10 @@
     const form = $("app-config");
     if (form && !form.dataset.filled && A.data) {
       const mine = A.data.tags.find((t) => t.hex_id === tag);
-      for (const input of form.querySelectorAll("input[name]")) {
-        const field = a.config_fields.find((f) => f.key === input.name);
-        const value = mine ? mine.config[input.name] : "";
-        input.value = value === undefined || (field && value === field.default) ? "" : value;
-      }
+      $("app-config-fields").innerHTML = a.config_fields.map((f) => {
+        const value = mine ? mine.config[f.key] : "";
+        return settingField(f, f.type !== "toggle" && value === f.default ? "" : value);
+      }).join("");
       form.dataset.filled = "1";
     }
 
@@ -811,14 +981,14 @@
       const a = appOf(key);
       if (!a) return;
       if (a.disabled) {
-        html = item("open", "Open") + item("enable", "Enable app");
+        html = item("open", "Open") + item("enable", "Enable app") + "<hr>" + item("remove", "Remove app…", "danger-item");
       } else {
         const inGroup = A.items.some((it) => isGroup(it) && it.apps.includes(key));
         html = item("open", "Open")
           + (a.error ? "" : item("run", a.tags.length ? "Run on another tag…" : "Start on a tag…"))
           + (a.tags.length ? item("stop", `Stop on ${a.tags.length === 1 ? `tag ${a.tags[0]}` : `all ${a.tags.length} tags`}`) : "")
           + (inGroup ? item("ungroup-app", "Remove from group") : "")
-          + "<hr>" + item("disable", "Disable app", "danger-item");
+          + "<hr>" + item("disable", "Disable app", "danger-item") + item("remove", "Remove app…", "danger-item");
       }
     }
     menu.innerHTML = html;
@@ -838,6 +1008,7 @@
       else if (cmd === "ungroup-app") takeOutOfGroup(key);
       else if (cmd === "disable") askDisable(key);
       else if (cmd === "enable") enable(key);
+      else if (cmd === "remove") askRemove(key);
     };
     menu.querySelector("button")?.focus();
   }
@@ -1062,9 +1233,9 @@
   const TEMPLATES = {
     blank: { title: "Blank", text: "An empty screen to start from.", icon: "", fields: [], buttons: [], timer: 0, tap: false },
     counter: { title: "Message and counter", text: "Buttons on the phone page change what the tag shows.",
-      icon: "message", fields: ["Greeting"], buttons: ["Press me"], timer: 0, tap: false },
+      icon: "message", fields: [{ label: "Greeting", type: "text" }], buttons: ["Press me"], timer: 0, tap: false },
     web: { title: "Data from the web", text: "Fetches something on a timer and shows it.",
-      icon: "cloud", fields: ["Place"], buttons: [], timer: 30, tap: false },
+      icon: "cloud", fields: [{ label: "Place", type: "text" }], buttons: [], timer: 30, tap: false },
     tap: { title: "Tap tracker", text: "Counts each NFC tap, like the pill tracker.",
       icon: "check", fields: [], buttons: [], timer: 0, tap: true },
   };
@@ -1094,7 +1265,7 @@
   function spec() {
     return { id: W.id, title: W.title.trim(), description: W.description.trim(), icon: W.icon, draw: W.draw,
       timer_minutes: W.timerOn ? wizMinutes() : 0, on_open: W.tap, orientation: W.orientation,
-      fields: W.fields.filter((x) => x.trim()), buttons: W.buttons.filter((x) => x.trim()) };
+      fields: W.fields.filter((x) => x.label.trim()), buttons: W.buttons.filter((x) => x.trim()) };
   }
 
   function wizardError() {
@@ -1107,6 +1278,17 @@
       return "Updates run every whole number of minutes, hours or days, at most 30 days apart.";
     }
     return "";
+  }
+
+  const FIELD_KINDS = [["text", "Text"], ["number", "Number"], ["time", "Time"], ["date", "Date"], ["toggle", "On or off"]];
+  function fieldsEditor() {
+    return `<fieldset class="wiz-list"><legend>Settings for each tag</legend>
+      ${W.fields.map((f, i) => `<div class="row"><input type="text" data-field="${i}" value="${esc(f.label)}"
+          placeholder="Postcode" maxlength="60" aria-label="Setting ${i + 1}">
+        <select data-kind="${i}" aria-label="Kind of setting ${i + 1}">${FIELD_KINDS.map(([v, l]) =>
+          `<option value="${v}"${v === f.type ? " selected" : ""}>${l}</option>`).join("")}</select>
+        <button type="button" class="quiet" data-del="fields" data-i="${i}">Remove</button></div>`).join("")}
+      <button type="button" data-add="fields">Add</button></fieldset>`;
   }
 
   function listEditor(key, label, placeholder) {
@@ -1165,7 +1347,7 @@
         <p class="hint">Each update that changes the screen costs the tag battery, so pick the longest interval that works.</p>
         <label class="wiz-check"><input type="checkbox" id="wiz-tap" ${W.tap ? "checked" : ""}>
           Does something when the tag is tapped</label>
-        ${listEditor("fields", "Settings for each tag", "Postcode")}
+        ${fieldsEditor()}
         ${listEditor("buttons", "Buttons on the phone page", "Mark done")}`;
     } else {
       const f = W.files || {};
@@ -1199,6 +1381,7 @@
     } else if (t.id === "wiz-id") { W.id = t.value.trim(); W.idTouched = true; }
     else if (t.id === "wiz-desc") W.description = t.value;
     else if (t.id === "wiz-every") W.every = Number(t.value);
+    else if (t.dataset.field) W.fields[Number(t.dataset.field)].label = t.value;
     else if (t.dataset.list) W[t.dataset.list][Number(t.dataset.i)] = t.value;
     W.err = "";
     $("wiz-err").textContent = "";
@@ -1212,6 +1395,7 @@
       W.unit = event.target.value;
       $("wiz-every").max = String(MAX_TIMER_MIN / UNIT_MIN[W.unit]);
     }
+    if (event.target.dataset.kind) W.fields[Number(event.target.dataset.kind)].type = event.target.value;
     if (event.target.id === "wiz-tap") W.tap = event.target.checked;
   });
   $("apps-wizard").addEventListener("keydown", (event) => {
@@ -1228,7 +1412,7 @@
     if (pick("data-template")) {
       const k = pick("data-template").dataset.template;
       const tp = TEMPLATES[k];
-      Object.assign(W, { template: k, fields: [...tp.fields], buttons: [...tp.buttons], timerOn: Boolean(tp.timer),
+      Object.assign(W, { template: k, fields: tp.fields.map((f) => ({ ...f })), buttons: [...tp.buttons], timerOn: Boolean(tp.timer),
         ...(tp.timer ? splitMinutes(tp.timer) : {}), tap: tp.tap });
       if (!W.icon) W.icon = tp.icon;
       drawWizard();
@@ -1238,9 +1422,9 @@
     if (pick("data-orient")) { W.orientation = pick("data-orient").dataset.orient; drawWizard(); return; }
     if (pick("data-add")) {
       const key = pick("data-add").dataset.add;
-      W[key].push("");
+      W[key].push(key === "fields" ? { label: "", type: "text" } : "");
       drawWizard();
-      const inputs = $("apps-wizard").querySelectorAll(`[data-list="${key}"]`);
+      const inputs = $("apps-wizard").querySelectorAll(key === "fields" ? "[data-field]" : `[data-list="${key}"]`);
       inputs[inputs.length - 1]?.focus();
       return;
     }
@@ -1304,6 +1488,7 @@
     renderApps();
   }
 
+  $("apps-install").addEventListener("click", askInstall);
   $("apps-new").addEventListener("click", openWizard);
   $("apps-grid").addEventListener("click", (event) => {
     if (event.target.closest("#apps-new-tile")) openWizard();
@@ -1312,10 +1497,8 @@
   $("apps-page").addEventListener("submit", (event) => {
     if (event.target.id !== "app-config") return;
     event.preventDefault();
-    const config = {};
-    for (const input of event.target.querySelectorAll("input[name]")) {
-      if (input.value !== "") config[input.name] = input.value;   // empty: the app's default
-    }
+    const config = settingValues(event.target);
+    if (!config) return;
     act(event.target.querySelector("button"), "/api/inkapps/config", { tag: A.tag[A.view], config });
   });
 
@@ -1361,6 +1544,8 @@
     else if (b.id === "app-stop-all") askStop(app);
     else if (b.id === "app-enable") enable(app);
     else if (b.matches("[data-run]")) askRun(app);
+    else if (b.matches("[data-read]")) showCode(app);
+    else if (b.matches("[data-update]")) askUpdate(app, b);
     else if (b.matches("[data-code]")) (window.openDevelop ? window.openDevelop(app) : showCode(app));
     else if (b.dataset.scale) {
       A.scale = Number(b.dataset.scale);
@@ -1375,7 +1560,7 @@
       renderLive(appOf(app));
     }
     else if (b.matches("[data-edit]")) {
-      const input = $("app-config")?.querySelector("input");
+      const input = $("app-config")?.querySelector("input, select");
       input?.scrollIntoView({ block: "center", behavior: "smooth" });
       input?.focus({ preventScroll: true });
     }

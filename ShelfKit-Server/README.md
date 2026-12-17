@@ -209,7 +209,7 @@ from Google Fonts, with system fonts as the fallback when the server has no inte
 | **Logs** | Events recorded by the server (`push`, `ok`, `fail`, `error`, `boot`, `bootloader`, `open`, ...), identical neighbours collapsed into `×N`, filtered by tag or event, **kept across restarts**. Check-ins (`sync`) are hidden unless you ask for them, because every poll makes one |
 | **Hubs** | A list of hubs and debug ports, any number of hubs of several kinds next to a tag's debug port. **All hubs** is an overview: hubs connected, tags heard, queue and needs-attention tiles, a per-hub table, the tags that need you, and the newest events. Pick a hub for its own page with three tabs: **Overview** (connection with Open/Close, tags, handshake lines with Reset, and the features its firmware reports), **Console** (the serial pane: port, baud, Open/Close, DTR, Reset, Clear log, live log, and a **send box** for text or hex bytes with a chosen line ending) and **Hub panel** (the settings for the hub's own display). Copy logs and Save log sit at the top. The port and baud you used come back next run. `#hubs`, `#hub` and `#console` links land here; the picked hub and tab are remembered by the browser. **Add hub** adds one next to the hubs you have |
 | **Flash** | Put firmware on a chip from the page, with the **USB debugger** (AXSDB) or the **serial bootloader**. Pick the file from `Release/`, press Start, press again to confirm. Four steps (find the chip, erase, write, start) show as they happen, with the tool's own output underneath. See [Flashing](#flashing-from-the-page) |
-| **Apps** | The InkServices apps in `inkapps/`: which tags run each one, a live preview, per-tag settings, the phone-page buttons to try (and Simulate NFC tap), stored data and the app's log. An open app keeps a list of every installed app on its left (groups and Disabled under their own headings) to switch straight to another one. The app's page fills the width: a header with its state and **Develop** (opens it on the Develop screen), **Start on a tag** and **···**; cards for the tags it runs on, its settings, its phone page, what an NFC tap does, its timers and its files; the picked tag's settings and phone-page buttons; its activity log and stored data; and on the right **On the glass**, its screen at 1× or 2× with Refresh now and Simulate NFC tap. **Run on this tag** gives an app a tag's screen. Links to the layout playground. See [Documentation/InkServices.md](../Documentation/InkServices.md) and the [plan](../Documentation/plans/2026-11-11-inkservices.md) |
+| **Apps** | The InkServices apps in `inkapps/`: which tags run each one, a live preview, per-tag settings, the phone-page buttons to try (and Simulate NFC tap), stored data and the app's log. An open app keeps a list of every installed app on its left (groups and Disabled under their own headings) to switch straight to another one. The app's page fills the width: a header with its state and **Develop** (opens it on the Develop screen), **Start on a tag** and **···**; cards for the tags it runs on, its settings, its phone page, what an NFC tap does, its timers and its files; the picked tag's settings and phone-page buttons; its activity log and stored data; and on the right **On the glass**, its screen at 1× or 2× with Refresh now and Simulate NFC tap. **Run on this tag** gives an app a tag's screen. **Install from link** adds an app from a git repository, and an installed app can be updated or removed ([below](#installing-apps)). Links to the layout playground. See [Documentation/InkServices.md](../Documentation/InkServices.md) and the [plan](../Documentation/plans/2026-11-11-inkservices.md) |
 | **Develop** | Make and change apps with an AI agent. Pick an app, then describe what you want in the prompt bar (Ctrl+K jumps there, Ctrl+Enter sends). The agent gets a guide to how apps run on the host, the SDK source, the InkLayout reference, two of the bundled apps as worked examples, the app's files, the virtual tag's data, the names of the saved API tokens and the app's log (with Claude, this fixed part is prompt-cached). Its change is checked without running it (syntax, the app id, the `layout=` file, InkApp names, imports that exist, the layout drawn on the virtual tag), and errors go back to it to fix, up to twice, before you see the proposal. Its steps show as they happen: the plan, a **proposed change** (files with +/− counts, Show diff, Edit first, Reject, Accept), a check of the change *without running it* (a new `layout.xml` is drawn on the virtual tag, a new `app.py` is only compiled), a question with answers to click, and suggestions to try next. Nothing is written until **Accept**, which saves a checkpoint first. Below it: **Phone** (only for apps with buttons, text fields or `@app.on_open`) shows the page a phone opens on an NFC tap, built by the same code as the real one, for the virtual tag; its buttons run the app for the virtual tag. **Settings** holds the app's own variables (`tag.var("name", default)`) and secrets (`tag.secret("name")`, which falls back to the API token of that name), the same for every tag; they live in the server's database, not the app's folder, so they stay out of git and checkpoints, and the AI sees variables but only the names of secrets. The agent can propose settings with its files: variables directly, and secrets it asks you to type in its change card when you accept (it only fills one in itself when you gave the value in your request, and that value is kept out of the conversation it remembers); a secret its code reads that nobody has set is asked for too. Apps add their own content to the phone page with `@app.page` (text, facts, headings, links; no HTML), which the agent can write as well. It also lists the per-tag settings app.py declares. **Code**, laid out like an IDE: an Explorer on the left with the app's files (click, or Alt+1…9, to switch; each file keeps its caret and scroll; right-click it, or its + button, for New file / Python module / layout, Duplicate, Copy name and Delete: a new file is written by Save and reload, Delete saves a checkpoint first and never removes app.py). **Side by side** (the default on wide screens; the button in the Develop header switches it) puts the agent in a column right of the code, with the prompt at its bottom; the page then never scrolls, only the editor, the agent's feed and the tab's own content do, and the divider sets the agent column's width (drag, arrow keys, double-click to reset). Below the Explorer is an Outline of the open file (decorators, functions, settings; a layout's elements), and an editor with line numbers and syntax highlighting for Python and InkLayout. Ctrl+click or F12 goes to a definition: `data.x` in a layout opens `app.py` where it is set, a key in `app.py` opens the layout where it is shown, a call opens its `def`. Layout problems under the editor, "app.py line 12" in errors, logs and the agent's steps, and lines in the AI's diff are links to that place. A layout is redrawn and checked as you type; **Save and reload** (Ctrl+S). No editor library: the highlighter is `static/codeedit.js` (tested by `node tests/codeedit_test.js`). **Versions** (checkpoints, with Go back to this) and **Debug** (the virtual tag's data and the app's log). The **Virtual tag** tab shows **virtual tag FFF0** (pop it out to its own window with ↗ to keep it in view while you code; closing that window puts it back). It runs the app's own callbacks in the server but is never bound or sent anything: Pretend it is (another time), Draw again, Run timers, Simulate NFC tap, the phone-page buttons, its own settings, and Reset. The app's page on **Apps** has a **Develop** button. Needs an AI service under Settings. Code: `shelfkit/inkservices/develop.py`, `static/develop.js` |
 | **Tag pages** | `/tag/<ID>` on the same port: what a phone opens from the tag's NFC link. Plain HTML forms with the app's buttons and the tag's current screen. Forward only `/tag/` (and `/t/`) through a reverse proxy, and set its address under Settings. Code and routes: `shelfkit/inkservices/phone.py` |
 | **Settings** | Sections: General, Tag pages for phones, USB debugger, Aliases and shelves, AI services (hubs, their ports and the hub's panel are set on the Hubs screen) ([below](#ai-services)). When a tag counts as late or silent, when to offer to forget it, the low-battery voltage, the Fleet layout and tag size, and the address phones use for tag pages. A CSV of aliases, notes, shelf and slot can be exported and imported. Saved by the server (the `prefs` setting in the state database), so every browser and every restart sees the same values; an impossible combination is refused with a message and nothing is stored |
@@ -227,8 +227,37 @@ judged against those rates. The times below are the defaults; change them in **S
 | **Waiting** | a command is queued for its next check-in |
 | **Sending** | a command is running now |
 
-**Needs attention** is separate: a battery below the Settings voltage (2.5 V by default), or a last
-command that failed.
+**Needs attention** is separate: a battery below the Settings voltage (2.5 V by default), a last
+command that failed, or a picture that arrived but was not shown.
+
+**Picture not shown:** a tag reports what became of its last picture at its next full report, right
+after the refresh or within the hour. When that is not "shown", the Fleet screen says so and the
+inspector's *On the screen* gives the reason: the panel did not react, it did not finish in time, the
+picture was made for another screen size, or it did not arrive in one piece. Ganymede gives the last two
+from firmware 1.1.1-72; older firmware only says that the picture was dropped.
+
+### Installing apps
+
+**Apps › Install from link** takes the `https` address of a git repository; a GitHub link to a folder or
+file inside one works too. `git` must be installed on the server.
+
+- You see what would be installed, with **Read its code**, before anything is written.
+- The app arrives **disabled** and none of its code runs until you enable it. An enabled app runs inside
+  the server with the same rights as the server: there is no sandbox, so read the code first.
+- **Update** looks at the same repository and shows the changes before you accept them. It warns when you
+  changed a file yourself, saves a checkpoint first, and keeps the app's data.
+- **Remove app…** moves the folder, with its data, to `data/removed-apps/` and deletes the app's variables
+  and secrets.
+- Limits: 200 files and 5 MB per app. Links inside the repository, hidden files and a `data/` folder are
+  left out. A private repository that asks for a login does not work.
+
+```
+POST /api/inkapps/install/look   {url}         what the link holds; writes nothing
+POST /api/inkapps/install        {job, app}    install it, disabled
+POST /api/inkapps/update/check   {app}         the changes since it was installed
+POST /api/inkapps/update         {job}
+POST /api/inkapps/remove         {app}
+```
 
 ### Flashing from the page
 
@@ -470,8 +499,8 @@ banner, black and red patches) and carries what a tag in hand needs:
 | timestamp | when the label was drawn (`YYYY-MM-DD HH:MM`) |
 | B/W/R patches | a panel that has lost a colour is obvious next to them |
 
-Text is drawn with anti-aliasing off, in hinted fonts (Tahoma, Consolas) at whole-pixel
-sizes, because thresholded anti-aliased text comes out ragged on a 1-bit panel.
+Text is drawn with anti-aliasing off, in the hinted fonts that ship in `shelfkit/fonts/` (DejaVu) at
+whole-pixel sizes, because thresholded anti-aliased text comes out ragged on a 1-bit panel.
 
 It is drawn at the size of the tag's panel (152×296 for Europa) and rendered with `fit=stretch, dither=threshold` — dithering
 text makes it illegible — through the same pipeline as every other image. A one-off note does not

@@ -1,5 +1,7 @@
 # The apps UI as it is today
 
+> **Changed 2026-12-17:** settings forms show the right input per field type (time, date, number, choice, switch). **Install from link** in the Apps header adds an app from a git repository, disabled; an installed app shows a "Came from" card with its update check, and **Remove app…** is in its ··· menu.
+
 > **Changed 2026-11-15:** the Apps tab is now a home-screen grid (pixel-icon tiles; running = filled with a green tag-count badge, idle = dashed, failed = red), with drag-to-reorder, groups (drop an app on another), a context menu (start, stop, remove from group, disable), a sortable Disabled section, a New app wizard, and an app page with tag cards. The screenshots and the Apps tab section below show the old list layout.
 
 The screenshots in `../screenshots/` were taken 2026-11-15 from a copy of the user's data:
@@ -35,7 +37,7 @@ The main page is one HTML file (`shelfkit/static/index.html`) with a top nav: Fl
    - A true-size preview of the tag case with the app's current screen (`/api/inkapps/preview.png`).
    - When the app isn't on any tag yet, it says "Preview on <tag>" and "Nothing is sent until you press Run on this tag".
    - For a tag the app runs on:
-     - **Settings for this tag:** one text input per config field (an empty field means the default) and **Save settings**.
+     - **Settings for this tag:** one input per config field, by its type (an empty field means the default) and **Save settings**.
      - **What the phone page offers:** the app's buttons and text fields, which actually run, plus **Simulate NFC tap** if the app has `on_open`.
      - The **NFC link**, with a warning when only this computer can open it.
    - A status line after each action, e.g.:
@@ -86,7 +88,7 @@ An unbound tag shows a plain explanation instead.
 - **Settings → Tag pages for phones → "Address phones use"** (`public_url`): the reverse-proxy address used in the NFC links.
 - **Fleet:** a tag running an app looks like any other. The thumbnail is the last frame pushed (an app's push file is `data/apps/<HEX>.png`). There is no indication there of which app a tag runs.
 - **Queue:** app pushes appear as image jobs labelled `app <id>`.
-- **There is no Development tab.** "Development mode" is not a setting yet.
+- **The Develop screen** (`#develop`, `static/develop.js`) has an editor, the virtual tag FFF0, checkpoints, app variables and secrets, and the AI agent. `ShelfKit-Server/README.md` describes it in full.
 
 ## UI conventions worth keeping
 

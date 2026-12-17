@@ -13,6 +13,11 @@
     POST /api/inkapps/orientation {app, orientation}  portrait, landscape, portrait-flipped,
                                          landscape-flipped, or "" for what the app says
     POST /api/inkapps/create   {id, title, ..., dry_run?}   the New app wizard
+    POST /api/inkapps/install/look  {url}     the apps in a git repository (https), with their code
+    POST /api/inkapps/install  {job, app}     put one in inkapps/, disabled
+    POST /api/inkapps/update/check {app}      what the newest version would change
+    POST /api/inkapps/update   {job}          checkpoint and write those changes
+    POST /api/inkapps/remove   {app}          take it out; its folder goes to data/removed-apps/
     GET  /api/layout/icons                    InkLayout's pixel icons, as rows ('#' ink, 'r' red, 'w' white, '.' nothing; 12 or 32 rows)
     POST /api/inkapps/bind     {tag, app, config?}
     POST /api/inkapps/unbind   {tag}
@@ -38,6 +43,7 @@ from http import HTTPStatus
 
 from .. import displays, inklayout
 from ..inklayout import sprites
+from . import install
 from .screen import AppError
 
 _HEX = set("0123456789ABCDEF")
@@ -133,6 +139,15 @@ def handle_get(handler, path: str, query: dict) -> bool:
     return True
 
 
+_INSTALL = {
+    "/api/inkapps/install/look": lambda host, b: install.look(host, *install.parse_link(b.get("url"))),
+    "/api/inkapps/install": lambda host, b: install.install(host, b.get("job"), str(b.get("app") or "")),
+    "/api/inkapps/update/check": lambda host, b: install.check_update(host, str(b.get("app") or "")),
+    "/api/inkapps/update": lambda host, b: install.update(host, b.get("job")),
+    "/api/inkapps/remove": lambda host, b: install.remove(host, str(b.get("app") or "")),
+}
+
+
 def handle_post(handler, path: str, body: dict) -> bool:
     if path == "/api/layout/render":
         # <image src> needs an app's folder; files: its unsaved .sprite texts, from the editor
@@ -177,6 +192,12 @@ def handle_post(handler, path: str, body: dict) -> bool:
         return True
     if path == "/api/inkapps/create":
         handler._json(host.create(body, dry_run=bool(body.get("dry_run"))))
+        return True
+    if path in _INSTALL:
+        try:
+            handler._json(_INSTALL[path](host, body))
+        except (install.InstallError, AppError) as exc:
+            handler._json({"ok": False, "error": str(exc)})
         return True
 
     tag = _hex(body.get("tag"))

@@ -1637,6 +1637,11 @@ body.apps-dragging, body.apps-dragging * { cursor: grabbing !important; }
 .app-glass-actions { align-self: stretch; display: flex; flex-wrap: wrap; gap: 8px; }
 .app-glass-actions button { flex: 1 1 120px; }
 .apps-sheet-body:has(.apps-code) { padding-inline: max(var(--gutter), calc(50vw - 520px)); }
+.apps-sheet-body:has(.apps-found) { padding-inline: max(var(--gutter), calc(50vw - 520px)); }
+.apps-found { display: flex; flex-direction: column; gap: 14px; margin: 12px 0; }
+.apps-found-app { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--rule-soft); border-radius: var(--radius); }
+.apps-found-app p { margin: 0; }
+.apps-found-app .json { max-height: 50vh; }
 .apps-code { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .apps-code .json { max-height: 50vh; }
 .app-hero { display: flex; align-items: center; gap: 18px; }
@@ -1657,6 +1662,7 @@ body.apps-dragging, body.apps-dragging * { cursor: grabbing !important; }
 .app-pill.is-idle { border: 1px dashed var(--rule); color: var(--ink-2); }
 .app-pill.is-bad { background: var(--red); color: var(--on-ink); }
 .app-pill.is-off { border: 1px solid var(--rule-soft); background: var(--surface); color: var(--ink-2); }
+.app-card-value a { overflow-wrap: anywhere; }
 .app-note { margin: 0; padding: 14px 16px; border: 1px solid var(--rule-soft); border-radius: var(--radius); color: var(--ink-2); }
 .app-error {
   margin: 0; padding: 8px 10px; border: 1px solid var(--red); color: var(--red);
@@ -1674,7 +1680,10 @@ body.apps-dragging, body.apps-dragging * { cursor: grabbing !important; }
 .apps-page h4 { margin: 0; font-size: var(--t-small); font-weight: 600; color: var(--ink-2); }
 .app-fields { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .app-fields label { display: flex; flex-direction: column; gap: 3px; font-size: var(--t-small); color: var(--ink-2); width: min(100%, 320px); }
-.app-fields input { width: 100%; color: var(--ink); font-size: var(--t-body); }
+.app-fields input:not([type="checkbox"]), .app-fields select { width: 100%; color: var(--ink); font-size: var(--t-body); }
+.app-fields > .app-fields { width: 100%; }
+.app-fields label.app-toggle, .dev-vt-config label.app-toggle { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); }
+.app-fields label + .hint { margin-top: -5px; }
 .app-controls { display: flex; flex-direction: column; gap: 8px; }
 .app-text { display: inline-flex; gap: 6px; flex: 1 1 260px; min-width: 0; }
 .app-text input { flex: 1 1 auto; min-width: 0; }
@@ -1857,7 +1866,7 @@ body.apps-dragging, body.apps-dragging * { cursor: grabbing !important; }
 .dev-ctl { display: flex; gap: 6px; }
 .dev-ctl input { flex: 1; min-width: 0; }
 .dev-vt-config label { display: flex; flex-direction: column; gap: 3px; font-size: var(--t-small); color: var(--ink-2); }
-.dev-vt-config input { color: var(--ink); }
+.dev-vt-config input, .dev-vt-config select { color: var(--ink); }
 .dev-vt-reset { align-self: center; min-height: 30px; font-size: var(--t-small); font-weight: 400; color: var(--ink-2); }
 
 /* Settings › AI services */

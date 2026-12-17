@@ -36,9 +36,9 @@ Planets with no tags yet are reserved, so new brands land in a predictable place
 | Name | Hardware | Radio(s) | Serves | Firmware (`build-all` target) | Release file | Flashed with | Status |
 |---|---|---|---|---|---|---|---|
 | [**Galileo**](galileo.md) | A Europa board running hub firmware | AX5043, 868 MHz | Europa | `probes/galileo` (`galileo`) | `shelfkit-galileo-*.hex` | serial bootloader (server: Flash) | **In service** on COM4, 460800 baud |
-| [**Juno**](juno.md) -1 / -2 | CC2531 USB stick | CC2531, 802.15.4 | Ganymede, later Saturn | `probes/juno` (`juno`) | `shelfkit-juno-*.hex` | CC Debugger + SmartRF Flash Programmer | Juno-1 in use with Ganymede (fw 1.1.0-56) |
+| [**Juno**](juno.md) -1 / -2 | CC2531 USB stick | CC2531, 802.15.4 | Ganymede, later Saturn | `probes/juno` (`juno`) | `shelfkit-juno-*.hex` | CC Debugger + SmartRF Flash Programmer | Juno-1 in use with Ganymede (fw 1.1.1-71) |
 | [**Voyager**](voyager.md) | RP2350 (Pico 2) + CC2500 + CC1101 modules | CC2500 2.4 GHz, CC1101 868 MHz | Io (hub), Europa (listens only) | `probes/voyager` (`voyager`) | `shelfkit-voyager-*.uf2` | BOOTSEL drive, or open a port at 1200 baud | Built, not run |
-| [**Hubble**](hubble.md) | CH552T + INA219 power meter | none | measures any board | `telescopes/hubble` (`hubble`) | `shelfkit-hubble-*.hex` | WCH ROM bootloader (`wchisp`) | Built, not run |
+| [**Hubble**](hubble.md) | CH552T + INA219 power meter | none | measures any board | `telescopes/hubble` (`hubble`) | `shelfkit-hubble-*.hex` | WCH ROM bootloader (`wchisp`) | In use on the bench (fw 1.1.1-71) |
 | **Mariner** | CC2510 USB adapter | CC2510, 2.4 GHz | Io | `probes/mariner` (`mariner`) | `shelfkit-mariner-*.hex` | CC Debugger | No hardware owned (the "CC2510 adapter" turned out to be a CC2531); Voyager does this job |
 
 ## Which hub can talk to which tag

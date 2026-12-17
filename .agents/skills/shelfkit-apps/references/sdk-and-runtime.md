@@ -16,7 +16,7 @@ ShelfKit-Server/inkapps/
 - Folders starting with `_` or `.` are ignored, which leaves room for templates and scratch work.
 - **Loading:** each app is imported on server start and on **Reload apps** (`POST /api/inkapps/reload`), as a new module object every time.
 - **Load errors:** a syntax error, an exception at import or a missing `app` is recorded against that app, as `"<Type>: <msg> (app.py line N)"`. The other apps and the server keep running.
-- **No metadata file:** there is no manifest, version, author, icon or dependency list. The only metadata is the `InkApp(...)` arguments: `title`, `description`, `layout`, `icon`, `orientation` (`portrait`, `landscape`, `portrait-flipped`, `landscape-flipped`; the owner's pick on the Apps page's Screen card wins, is kept in the server DB under `inkapps.orientation`, and redraws every tag; the app always draws upright, the host turns a flipped one over before sending). `@app.every` takes `minutes=`, `hours=` and `days=`.
+- **No metadata file:** there is no manifest, version, author or dependency list. An app installed from a link has its source kept in the server DB (`inkapps.sources`). The only other metadata is the `InkApp(...)` arguments: `title`, `description`, `layout`, `icon`, `orientation` (`portrait`, `landscape`, `portrait-flipped`, `landscape-flipped`; the owner's pick on the Apps page's Screen card wins, is kept in the server DB under `inkapps.orientation`, and redraws every tag; the app always draws upright, the host turns a flipped one over before sending). `@app.every` takes `minutes=`, `hours=` and `days=`.
 
 ## The SDK (what an author writes)
 
@@ -24,7 +24,7 @@ ShelfKit-Server/inkapps/
 from shelfkit.inkservices import InkApp
 
 app = InkApp("hello", title="Hello", description="A counter and a message", layout="layout.xml")
-app.config_field("greeting", label="Greeting", default="Hello!")   # per-tag setting, string only
+app.config_field("greeting", label="Greeting", default="Hello!")   # per-tag setting; type= picks the kind, see below
 
 @app.data                       # what layout.xml sees as `data`; read-only, runs on every redraw
 def data(tag):
@@ -63,7 +63,10 @@ def update(tag): tag.data["wx"] = tag.fetch_json("https://api.open-meteo.com/v1/
 
 **Controls a phone can use:** only `button` and `text_input`. There is no checklist, select, number, date or confirmation control yet.
 
-**Config fields:** strings only, with a label and a default. There are no types, validation, choices or help text. The pill app asks for "HH:MM" and "YYYY-MM-DD" in plain text fields.
+**Config fields:** `app.config_field(key, label, default, type=, options=, min=, max=, step=, help=)`.
+- `type` is `text` (default), `time` ("20:00"), `date` ("2026-12-31"), `number`, `choice` (needs `options=["a", ("c", "Celsius")]`) or `toggle`.
+- The value in `tag.config` is a string, also for a number; only a toggle is a bool. Empty means the default.
+- Saving a value that doesn't fit is refused with a message (`ConfigField.clean`). Values already in the app's database are not checked again (a toggle is always read as a bool), so an app should still survive a bad one.
 
 ## Lifecycle (AppHost)
 

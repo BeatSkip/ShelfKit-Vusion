@@ -672,7 +672,10 @@ def test_pill_app(tmp: Path) -> None:
     h.update_now("0101")
     check("pill-free week renders cleanly", not _layout_noise(h, "pill"), _layout_noise(h, "pill"))
 
-    h.set_config("0101", {"remind_at": "25:99", "pack_start": "soon", "break_days": "x"})
+    r = h.set_config("0101", {"remind_at": "25:99"})
+    check("a reminder that is no time is refused", not r.get("ok") and "Remind after" in r["error"], r)
+    # what an older version of the app could have stored
+    h.store_of("pill").set_config("0101", {"remind_at": "25:99", "pack_start": "soon", "break_days": "x"})
     r = h.update_now("0101")
     check("nonsense settings do not break the app", r.get("ok"), r)
     h.close()
@@ -735,7 +738,7 @@ def test_weather_app(tmp: Path) -> None:
     check("moon phase: full", full["name"] == "Full moon" and full["lit"] >= 99, full)
     check("moon phase: new", new["name"] == "New moon" and new["lit"] <= 1, new)
 
-    h.set_config("0202", {"place": "X", "latitude": "north", "longitude": "5"})
+    h.store_of("weather").set_config("0202", {"place": "X", "latitude": "north", "longitude": "5"})
     d = app.data_fn(h._context(app, "0202"))
     check("a bad latitude asks for numbers", d.get("setup") and "number" in d.get("why", ""), d)
     h.close()

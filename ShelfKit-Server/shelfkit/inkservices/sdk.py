@@ -25,13 +25,14 @@ apps into their own process later without changing app code.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Callable, Literal
 
 from ..displays import DisplayPreset
@@ -88,14 +89,68 @@ class Timer:
         return {"id": self.id, "minutes": self.minutes}
 
 
+FIELD_TYPES = ("text", "time", "date", "number", "choice", "toggle")
+_ON, _OFF = ("true", "1", "yes", "on"), ("false", "0", "no", "off")
+
+
 @dataclass
 class ConfigField:
     key: str
     label: str
-    default: str = ""
+    default: str | bool = ""
+    type: str = "text"
+    options: list = field(default_factory=list)     # choice: [[value, label], ...]
+    min: float | None = None                        # number
+    max: float | None = None
+    step: float | None = None
+    help: str = ""
+
+    def clean(self, value) -> str | bool:
+        """The value as it is stored, or ValueError saying what is wrong with it."""
+        if self.type == "toggle":
+            text = str(value).strip().lower()
+            if text in _ON + _OFF:
+                return text in _ON
+            raise ValueError(f"{self.label}: {value!r} is not on or off")
+        text = str(value)
+        if self.type == "text":
+            return text
+        text = text.strip()
+        if self.type == "time":
+            m = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
+            if not m or int(m[1]) > 23 or int(m[2]) > 59:
+                raise ValueError(f"{self.label}: {text!r} is not a time such as 20:00")
+            return f"{int(m[1]):02d}:{m[2]}"
+        if self.type == "date":
+            try:
+                return date.fromisoformat(text).isoformat()
+            except ValueError:
+                raise ValueError(f"{self.label}: {text!r} is not a date such as 2026-12-31") from None
+        if self.type == "number":
+            text = text.replace(",", ".")
+            try:
+                number = float(text)
+            except ValueError:
+                number = math.nan
+            if not math.isfinite(number):
+                raise ValueError(f"{self.label}: {text!r} is not a number")
+            if self.min is not None and number < self.min:
+                raise ValueError(f"{self.label}: {text} is less than {self.min}")
+            if self.max is not None and number > self.max:
+                raise ValueError(f"{self.label}: {text} is more than {self.max}")
+            if self.step:
+                steps = (number - (self.min or 0)) / self.step
+                if abs(steps - round(steps)) > 1e-6:
+                    raise ValueError(f"{self.label}: {text} is not in steps of {self.step}")
+            return text
+        if text not in [v for v, _ in self.options]:
+            raise ValueError(f"{self.label}: {text!r} is not one of {', '.join(v for v, _ in self.options)}")
+        return text
 
     def as_dict(self) -> dict:
-        return {"key": self.key, "label": self.label, "default": self.default}
+        return {"key": self.key, "label": self.label, "default": self.default, "type": self.type,
+                "options": self.options, "min": self.min, "max": self.max, "step": self.step,
+                "help": self.help}
 
 
 @dataclass
@@ -231,14 +286,59 @@ class InkApp:
         self.timers: list[Timer] = []
 
     # ── declarations ───────────────────────────────────────────────────────
-    def config_field(self, key: str, label: str = "", default: str = "") -> None:
-        """A per-tag setting the user fills in on the Apps tab (a string for now)."""
+    def config_field(self, key: str, label: str = "", default: str | bool = "", type: str = "text",  # noqa: A002
+                     options=None, min: float | None = None, max: float | None = None,  # noqa: A002
+                     step: float | None = None, help: str = "") -> None:  # noqa: A002
+        """A per-tag setting the user fills in on the Apps tab. type picks the input and
+        what may be saved:
+            "text"    anything
+            "time"    "20:00"
+            "date"    "2026-12-31"
+            "number"  "7" or "52.09"; min, max and step limit it
+            "choice"  one of options: ["a", "b"] or [("c", "Celsius"), ("f", "Fahrenheit")]
+            "toggle"  a switch
+        tag.config[key] is a string (call int() or float() on a number), except a toggle,
+        which is True or False. A setting left empty is the default. help is a line under it."""
         if any(f.key == key for f in self.config_fields):
             raise ValueError(f"config field {key!r} declared twice")
-        self.config_fields.append(ConfigField(key, label or key, default))
+        if type not in FIELD_TYPES:
+            raise ValueError(f"config field {key!r}: type is one of {', '.join(FIELD_TYPES)}")
+        choices = [[str(o[0]), str(o[1])] if isinstance(o, (tuple, list)) else [str(o), str(o)]
+                   for o in options or []]
+        if type == "choice" and not choices:
+            raise ValueError(f"config field {key!r}: a choice needs options=[...]")
+        made = ConfigField(key, label or key, default, type, choices, min, max, step, help)
+        if type == "toggle":
+            made.default = made.clean(default) if default != "" else False
+        elif type != "text" and default != "":
+            made.default = made.clean(default)
+        self.config_fields.append(made)
 
     def config_defaults(self) -> dict:
         return {f.key: f.default for f in self.config_fields}
+
+    def check_config(self, config: dict) -> dict:
+        """The settings as they are stored: each checked against its type, empty ones left
+        out (they are the default). ValueError names the first that does not fit."""
+        fields = {f.key: f for f in self.config_fields}
+        out = {}
+        for key, value in config.items():
+            if value is None or value == "":
+                continue
+            out[key] = fields[key].clean(value) if key in fields else value
+        return out
+
+    def read_config(self, stored: dict) -> dict:
+        """Stored settings with the defaults filled in. A toggle is always True or False,
+        also when an older version of the app stored something else under its name."""
+        out = {**self.config_defaults(), **stored}
+        for f in self.config_fields:
+            if f.type == "toggle":
+                try:
+                    out[f.key] = f.clean(out[f.key])
+                except ValueError:
+                    out[f.key] = f.default
+        return out
 
     def render(self, fn: Callable) -> Callable:
         """@app.render: fn(tag, canvas) draws the tag's screen."""

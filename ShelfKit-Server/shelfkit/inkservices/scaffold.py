@@ -11,7 +11,8 @@ The spec is what the wizard collects:
     draw          "layout" (layout.xml, Python supplies data) or "python" (@app.render)
     timer_minutes 0 for none, else how often @app.every runs
     on_open       true: a function for an NFC tap
-    fields        labels of the per-tag settings
+    fields        the per-tag settings: a label, or {"label", "type"} (text, time, date,
+                  number or toggle)
     buttons       labels of the phone page's buttons
 
 The code it writes runs as it is (the app loads, draws, and every button does
@@ -74,6 +75,24 @@ def _labels(spec: dict, key: str, what: str) -> list[str]:
     return labels
 
 
+WIZARD_TYPES = ("text", "time", "date", "number", "toggle")
+
+
+def _fields(spec: dict) -> list[tuple[str, str]]:
+    """[(label, type)]; a field without a label is left out."""
+    raw = spec.get("fields") or []
+    if not isinstance(raw, list):
+        raise SpecError("fields is a list of settings")
+    pairs = [(str(x.get("label") or "").strip(), str(x.get("type") or "text")) if isinstance(x, dict)
+             else (str(x).strip(), "text") for x in raw]
+    pairs = [p for p in pairs if p[0]]
+    _labels({"fields": [label for label, _ in pairs]}, "fields", "settings")
+    for label, kind in pairs:
+        if kind not in WIZARD_TYPES:
+            raise SpecError(f"setting {label!r}: type is one of {', '.join(WIZARD_TYPES)}")
+    return pairs
+
+
 def check(spec: dict) -> dict:
     """The spec cleaned up, or SpecError."""
     app_id = str(spec.get("id") or "").strip()
@@ -106,7 +125,7 @@ def check(spec: dict) -> dict:
             "icon": icon, "draw": draw, "timer_minutes": minutes,
             "on_open": bool(spec.get("on_open")),
             "orientation": orientation,
-            "fields": _labels(spec, "fields", "settings"),
+            "fields": _fields(spec),
             "buttons": _labels(spec, "buttons", "buttons")}
 
 
@@ -118,7 +137,8 @@ def _q(s: str) -> str:
 def files(spec: dict) -> dict[str, str]:
     s = check(spec)
     used = {"data", "draw", "refresh", "tapped", "app", "tag", "canvas"}
-    fields = [(_slug(label, used, "setting"), label) for label in s["fields"]]
+    typed = [(_slug(label, used, "setting"), label, kind) for label, kind in s["fields"]]
+    fields = [(key, label) for key, label, _ in typed]
     buttons = [(_slug(label, used, "button"), label) for label in s["buttons"]]
     layout = s["draw"] == "layout"
 
@@ -137,8 +157,10 @@ def files(spec: dict) -> dict[str, str]:
              "The screen is " + ("layout.xml (InkLayout); this file says what data it shows"
                                  if layout else "drawn in Python by draw()") + ".",
              '"""', "", "from shelfkit.inkservices import InkApp", "", *head]
-    for key, label in fields:
-        lines.append(f"app.config_field({_q(key)}, label={_q(label)}, default=\"\")")
+    for key, label, kind in typed:
+        lines.append(f"app.config_field({_q(key)}, label={_q(label)}, "
+                     f"default={'False' if kind == 'toggle' else _q('')}"
+                     + (f", type={_q(kind)})" if kind != "text" else ")"))
 
     def values(indent: str) -> list[str]:
         out = [f"{indent}\"title\": {_q(s['title'])},"]
