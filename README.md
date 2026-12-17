@@ -273,8 +273,6 @@ tag, because the app-only hex skips the bootloader. The `.map` files stay out.
 |---|---|
 | `ShelfKit-Firmware/` | Firmware, one folder per board by fleet name: `jupiter/` (SES-imagotag tags: `europa/`, `io/`, `ganymede/`), `saturn/` (SoluM), `probes/` (hubs: `galileo/`, `juno/`, `voyager/`, `mariner/`), `telescopes/hubble/` (power meter), `platform/` (code per chip: AX8052 bootloader/SDK, EFR32xG22 OTA bootloader & RAIL, CC25xx drivers), `common/` (the protocol every board shares), `tooling/` (build, flash, OTA, ID scripts). See [Documentation/fleet](Documentation/fleet/README.md) |
 | `ShelfKit-Server/` | The web app, image pipeline, `shelfkit/inkservices/` (app host), `shelfkit/inklayout/` (layout language) and `inkapps/` (the apps). See its [README](ShelfKit-Server/README.md) |
-| `ShelfKit-Portable/` | Tags that also talk Bluetooth, and the Android app for them. New and not yet run on a tag. See its [README](ShelfKit-Portable/README.md) |
-| `Mechanical/` | 3D-printed parts: a Raspberry Pi case with plug-in hubs. See its [README](Mechanical/README.md) |
 | `Documentation/` | Protocol, power, NFC, OTA and panel notes, datasheets, plans, screenshots |
 | `Resources/`, `Data/` | Sample images; captured flash dumps |
 

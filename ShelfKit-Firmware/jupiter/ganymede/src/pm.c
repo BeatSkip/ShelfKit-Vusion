@@ -49,11 +49,14 @@ uint32_t pm_ms(void)
     return (uint32_t)(((uint64_t)ticks * 1000ULL) >> 10);
 }
 
-/* Sleeps for a number of 1/1024 s ticks; returns the ticks that passed. */
-static inline uint32_t sleep_ticks(uint32_t ticks)
+uint32_t pm_sleep_s(uint16_t seconds)
 {
+    if (seconds == 0u) {
+        return 0u;
+    }
+
     uint32_t start = BURTC->CNT;
-    uint32_t target = start + ticks;
+    uint32_t target = start + ((uint32_t)seconds << 10);
 
     burtc_woke = 0u;
     BURTC_CLR->IF = BURTC_IF_COMP;
@@ -89,24 +92,9 @@ static inline uint32_t sleep_ticks(uint32_t ticks)
     }
 #endif
 
-    return BURTC->CNT - start;
+    uint32_t elapsed_ticks = BURTC->CNT - start;
+    return (elapsed_ticks + 512u) >> 10;
 }
-
-uint32_t pm_sleep_s(uint16_t seconds)
-{
-    if (seconds == 0u) {
-        return 0u;
-    }
-    return (sleep_ticks((uint32_t)seconds << 10) + 512u) >> 10;
-}
-
-#if SHELF_PORTABLE
-uint32_t pm_sleep_ms(uint16_t ms)
-{
-    uint32_t ticks = ((uint32_t)ms << 10) / 1000u;
-    return (sleep_ticks(ticks < 2u ? 2u : ticks) * 1000u) >> 10;
-}
-#endif
 
 void pm_chip_reset(void)
 {

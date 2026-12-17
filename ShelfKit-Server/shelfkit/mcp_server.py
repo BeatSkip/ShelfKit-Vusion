@@ -61,8 +61,7 @@ def _check_axsem_hex(path: str, allowed_kinds: tuple[str, ...], purpose: str,
     name = Path(path).name
     if not name.lower().endswith(".hex"):
         raise ValueError(f"{purpose} requires a .hex file, got {name!r}")
-    is_ganymede = allow_ganymede and name.lower().startswith(
-        ("shelfkit-ganymede", "shelfkit-portable-ganymede"))
+    is_ganymede = allow_ganymede and name.lower().startswith("shelfkit-ganymede")
     if not flasher.axsem_image(name) and not is_ganymede:
         raise ValueError(f"refusing {purpose} of non-Axsem image {name!r}")
     kind = flasher.hex_kind(name)

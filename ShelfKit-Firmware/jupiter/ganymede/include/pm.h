@@ -18,11 +18,6 @@ uint32_t pm_ms(void);
  * Restores HFXO 38.4 MHz SYSCLK on wakeup. Returns elapsed seconds. */
 uint32_t pm_sleep_s(uint16_t seconds);
 
-#if SHELF_PORTABLE
-/* The same for a number of milliseconds (up to 65 s). Returns elapsed milliseconds. */
-uint32_t pm_sleep_ms(uint16_t ms);
-#endif
-
 /* Triggers a clean Cortex-M33 system reset. */
 void     pm_chip_reset(void);
 

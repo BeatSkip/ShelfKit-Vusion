@@ -45,16 +45,6 @@ uint8_t rf_rail_send(uint16_t dst, uint8_t net, const uint8_t *data, uint8_t len
 void    rf_rail_idle(void);
 void    rf_rail_listen(void);
 
-#if SHELF_PORTABLE
-/* ShelfKit-Portable: lends the radio to the Bluetooth driver between check-ins. Until it is
- * given back, rf_rail_idle() and rf_rail_listen() do nothing and events go to BLE. */
-#include "rail.h"
-RAIL_Handle_t rf_rail_borrow(void);
-uint8_t rf_rail_give_back(void);
-uint8_t rf_rail_power(void);
-void    ble_radio_event(RAIL_Handle_t handle, RAIL_Events_t events);    /* ble_radio.c */
-#endif
-
 /* Live diagnostic counters */
 extern volatile uint32_t rf_rx_raw;
 extern volatile uint32_t rf_rx_ok;

@@ -41,9 +41,6 @@
 #include "shelfmsg.h"
 #include "shelfver.h"
 #include "shelfboard.h"
-#if SHELF_PORTABLE
-#include "portable.h"
-#endif
 
 #define HW_DIAG_MAGIC       0x534B4447UL    /* "SKDG" */
 #define BWRY_HALF_BYTES     48000u          /* 480 * 400 * 2 / 8 */
@@ -591,83 +588,6 @@ static void send_poll(void)
         ganymede_diag.phase = phase;
     }
 }
-
-#if SHELF_PORTABLE
-/* ── ShelfKit-Portable: images from a phone over Bluetooth ──────────────── */
-
-static struct portable_app bt;
-
-static void bt_message(const uint8_t *m, uint8_t len)
-{
-    /* Nobody has to pair, so a phone may only change the picture: no firmware, id, wipe,
-     * flash or NFC messages. */
-    switch (m[0]) {
-    case SM_OP_IMG_BEGIN:
-        bt.status.phase  = PORTABLE_RECEIVING;
-        bt.status.result = 0xFFu;
-        img_st = 0xFFu;
-        break;
-    case SM_OP_IMG_CHUNK:
-    case SM_OP_IMG_ZCHUNK:
-    case SM_OP_IMG_ZEND:
-    case SM_OP_IMG_END:
-        break;
-    default:
-        bt.status.refused++;
-        portable_notify();
-        return;
-    }
-    struct sl_rx rx = { .type = SL_T_DATA, .len = len, .payload = m };
-    on_rx(&rx);
-}
-
-static void bt_work(void)
-{
-    if (img_end_due) {
-        if (img_mode != IMG_NONE) {
-            bt.status.phase = PORTABLE_REFRESHING;
-            portable_notify();
-        }
-        img_finish();                           /* ~22 s; the link stays up from the interrupt */
-        bt.status.phase      = PORTABLE_IDLE;
-        bt.status.result     = (img_st == 0xFFu) ? 0u : img_st;
-        bt.status.refresh_ds = img_ds;
-        portable_notify();
-    } else if (bt.status.phase == PORTABLE_RECEIVING && img_st == 0u) {
-        bt.status.phase  = PORTABLE_IDLE;       /* a chunk was out of order or did not fit */
-        bt.status.result = 0u;
-        portable_notify();
-    }
-}
-
-static void bt_closed(void)
-{
-    if (img_mode != IMG_NONE) {
-        img_abort();
-    }
-    img_end_due     = 0u;
-    bt.status.phase = PORTABLE_IDLE;
-}
-
-static uint32_t bt_sleep_s(uint16_t seconds)
-{
-    uint32_t active_ms = 0u;
-    bt.message = bt_message;
-    bt.work    = bt_work;
-    bt.closed  = bt_closed;
-    bt.node_id = node_id;
-    bt.vdd_mv  = hal_vdd_mv();
-    bt.temp_c  = safe_temp_c();
-    if (img_st == 0xFFu) {
-        bt.status.result = 0xFFu;
-    }
-    uint32_t slept = portable_sleep_s(seconds, &bt, &active_ms);
-    active_total_ms += active_ms;
-    uptime_s        += active_ms / 1000u;
-    return slept;
-}
-#define pm_sleep_s bt_sleep_s
-#endif
 
 int main(void)
 {

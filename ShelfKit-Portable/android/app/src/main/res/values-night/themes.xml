@@ -1,5 +1,0 @@
-<resources>
-    <style name="Theme.Portable" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#161817</item>
-    </style>
-</resources>

@@ -58,9 +58,6 @@ brackets, and the folder path works as a target name too, e.g. ``--targets probe
   Writes a ``.uf2`` (drag onto the RP2350's USB drive) beside the ``.hex``.
 * ``hubble`` (telescopes/hubble: WCH CH552T + INA219 USB CDC power analyzer): SDCC, from its own
   board file.
-* ``portable-ganymede`` (ShelfKit-Portable/firmware/ganymede: Ganymede plus Bluetooth for the
-  phone app). Same board, board ID and bootloader as ``ganymede``, so either can replace the
-  other over the air.
 * ``every``: all of the above.
 
 The names before the fleet layout (``axsem``, ``axsem-hub``, ``texas``, ``silabs``, ``solum``,
@@ -105,9 +102,7 @@ TARGETS = {"europa": "jupiter/europa", "io": "jupiter/io", "io-probe": "jupiter/
            "galileo": "probes/galileo", "juno": "probes/juno", "voyager": "probes/voyager",
            "mariner": "probes/mariner", "hubble": "telescopes/hubble",
            "bootloader": "platform/ax8052/bootloader",
-           "ganymede-boot": "platform/efr32xg22/bootloader",
-           # ShelfKit-Portable: Bluetooth variants, built from the same sources
-           "portable-ganymede": "../ShelfKit-Portable/firmware/ganymede"}
+           "ganymede-boot": "platform/efr32xg22/bootloader"}
 # folder -> release file name: shelfkit-<fleet name>
 RELEASE = {folder: f"shelfkit-{name}" for name, folder in TARGETS.items()}
 RELEASE["platform/ax8052/bootloader"] = "shelfkit-ax8052-bootloader"

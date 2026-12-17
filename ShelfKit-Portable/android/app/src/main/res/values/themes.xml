@@ -1,5 +1,0 @@
-<resources>
-    <style name="Theme.Portable" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F1F2EF</item>
-    </style>
-</resources>
