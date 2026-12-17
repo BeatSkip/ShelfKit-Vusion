@@ -50,8 +50,21 @@ void RAILCb_AssertFailed(RAIL_Handle_t handle, uint32_t errorCode)
     rf_assert_code = errorCode;
 }
 
+#if SHELF_PORTABLE
+static volatile uint8_t lent = 0u;      /* the Bluetooth driver has the radio */
+static bool reconfigure = false;        /* rf_rail_init() again, on the handle we have */
+#else
+#define reconfigure     false
+#endif
+
 static void rail_event_cb(RAIL_Handle_t handle, RAIL_Events_t events)
 {
+#if SHELF_PORTABLE
+    if (lent) {
+        ble_radio_event(handle, events);
+        return;
+    }
+#endif
     if (events & RAIL_EVENT_RX_PACKET_RECEIVED) {
         rf_rx_raw++;
         RAIL_RxPacketInfo_t info;
@@ -92,8 +105,10 @@ static RAIL_Config_t rail_cfg = {
 
 uint8_t rf_rail_init(void)
 {
-    if (rail_handle == NULL) {
-        rail_handle = RAIL_Init(&rail_cfg, NULL);
+    if (rail_handle == NULL || reconfigure) {
+        if (!reconfigure) {
+            rail_handle = RAIL_Init(&rail_cfg, NULL);
+        }
         if (rail_handle == NULL) {
             return 1u;
         }
@@ -166,6 +181,11 @@ void rf_rail_set_local(uint16_t node_id, uint8_t net_id)
 
 void rf_rail_idle(void)
 {
+#if SHELF_PORTABLE
+    if (lent) {
+        return;
+    }
+#endif
     if (rail_handle) {
         RAIL_Idle(rail_handle, RAIL_IDLE_FORCE_SHUTDOWN_CLEAR_FLAGS, true);
     }
@@ -173,6 +193,11 @@ void rf_rail_idle(void)
 
 void rf_rail_listen(void)
 {
+#if SHELF_PORTABLE
+    if (lent) {
+        return;
+    }
+#endif
     if (rail_handle) {
         rx_ready = 0u;
         (void)RAIL_StartRx(rail_handle, RF_RAIL_CHANNEL, NULL);
@@ -279,3 +304,42 @@ uint8_t rf_rail_send(uint16_t dst, uint8_t net, const uint8_t *data, uint8_t len
     }
     return 0u;
 }
+
+#if SHELF_PORTABLE
+RAIL_Handle_t rf_rail_borrow(void)
+{
+    if (rail_handle != NULL) {
+        rf_rail_idle();
+        (void)RAIL_IEEE802154_Deinit(rail_handle);
+        lent = 1u;
+    }
+    return rail_handle;
+}
+
+uint8_t rf_rail_give_back(void)
+{
+    uint8_t err = 0u;
+    lent = 0u;
+    if (rail_handle != NULL) {
+        reconfigure = true;
+        err = rf_rail_init();
+        reconfigure = false;
+        rf_rail_idle();
+    }
+    return err;
+}
+
+uint8_t rf_rail_power(void)
+{
+    RAIL_TxPowerConfig_t pcfg = {
+        .mode     = RAIL_TX_POWER_MODE_2P4GIG_HP,
+        .voltage  = 1800u,
+        .rampTime = 10u,
+    };
+    if (RAIL_ConfigTxPower(rail_handle, &pcfg) != RAIL_STATUS_NO_ERROR) {
+        return 2u;
+    }
+    (void)RAIL_SetTxPower(rail_handle, 40u);
+    return 0u;
+}
+#endif

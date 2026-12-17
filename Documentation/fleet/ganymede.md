@@ -13,6 +13,7 @@
 | **Firmware** | `ShelfKit-Firmware/jupiter/ganymede` (build-all `ganymede`) + `platform/efr32xg22/bootloader` (`ganymede-boot`) |
 | **Release file** | `shelfkit-ganymede-full-latest.hex` (first flash), `shelfkit-ganymede-latest.hex` (OTA) |
 | **Flash with** | SWD (SWCLK PA01, SWDIO PA02, nRESET): Raspberry Pi Pico running `debugprobe` + pyOCD, or J-Link / Simplicity Commander. The first step is a mass-erase unlock, which removes the stock firmware for good. Later updates go over the air. See [the bring-up guide](../ganymede-bringup.md#swd-wiring-unlock-flashing). |
+| **Other firmware** | [ShelfKit-Portable](../../ShelfKit-Portable/README.md) (build-all `portable-ganymede`, `shelfkit-portable-ganymede-*.hex`): the same plus Bluetooth for a phone app. Same board ID and bootloader, so either replaces the other over the air. Not yet run on a tag. |
 | **Talks to** | Juno |
 | **Status** | Working (2026-12-15): 4-colour refresh, radio link to Juno-1, compressed images, identity record, EM2 sleep and wireless OTA verified. Sleep current not measured. |
 | **Units** | 2, both unlocked: node id `6C87` (EUI-64 `7C:31:FA:FF:FE:51:68:29`); node id `B0CD` (EUI-64 `7C:31:FA:FF:FE:51:B4:63`), flashed with 1.1.1-70 on 2026-12-16, verified with Juno-1 on 2026-12-17: radio, compressed image, 20.0 s refresh |

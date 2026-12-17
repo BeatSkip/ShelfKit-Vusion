@@ -1,0 +1,41 @@
+{
+  "name": "portable-ganymede",
+  "chip": "EFR32FG22C121F256GM40",
+  "flash_size": 245760,
+  "ram_size": 32768,
+  "sources": [
+    "src",
+    "../common/ble",
+    "../../../ShelfKit-Firmware/jupiter/ganymede/src",
+    "../../../ShelfKit-Firmware/common/shelflink/sl_proto.c"
+  ],
+  "includes": [
+    "include",
+    "../common/ble",
+    "../../../ShelfKit-Firmware/jupiter/ganymede/include",
+    "../../../ShelfKit-Firmware/common/shelflink",
+    "../../../ShelfKit-Firmware/common/shelflink/inc",
+    "../../../ShelfKit-Firmware/platform/efr32xg22/rail/inc",
+    "../../../ShelfKit-Firmware/platform/efr32xg22/ota"
+  ],
+  "libraries": [
+    "../../../ShelfKit-Firmware/platform/efr32xg22/rail/lib/librail_efr32xg22_gcc_release.a"
+  ],
+  "defines": [
+    "EFR32FG22C121F256GM40",
+    "SHELF_PORTABLE=1",
+    "SHELF_BOARD_ID=SHELF_BOARD_GANYMEDE"
+  ],
+  "cflags": [
+    "-mcpu=cortex-m33", "-mthumb", "-mfpu=fpv5-sp-d16", "-mfloat-abi=hard",
+    "-Os", "-g", "-std=c11", "-Wall", "-Wextra",
+    "-ffunction-sections", "-fdata-sections"
+  ],
+  "ldflags": [
+    "-nostartfiles", "--specs=nano.specs", "--specs=nosys.specs", "-Wl,--gc-sections", "-Wl,--undefined=shelf_board_info", "-Wl,--undefined=shelf_fw_info"
+  ],
+  "linker_script": "../../../ShelfKit-Firmware/jupiter/ganymede/linker/efr32fg22.ld",
+  "build": {
+    "output_name": "firmware"
+  }
+}
