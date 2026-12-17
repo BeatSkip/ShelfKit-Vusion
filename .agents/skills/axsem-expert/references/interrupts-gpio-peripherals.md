@@ -89,6 +89,8 @@ Ports A, B, C (8, 8, 5 pins on the F143 package) plus port R (the internal radio
 - **Leaving U0TXIE set blocks Sleep** through libmf's TX-busy veto (see clocks-power.md).
 - UART0 RX on **PB5 is also the panel reset**. Turning RX on drives that line, so the board uses TX-only logging plus a separate host RX path (`host_rx_init`) where needed.
 - Sleep resets the UART. Re-initialise it after a wake (`log_uart_start()`).
+- **libmf's `uart0_init()` enables the UART0 interrupt (`EIE_4 = 1`, with RXIE set in `U0CTRL = 0x07`).** This firmware polls the UART and has no handler at vector 0x5B, so a received byte with EIE_4 set jumps into the middle of other code and crashes. PB5 (U0RX) is also the panel reset: the reset pulse at image BEGIN is a start bit. `log_uart_start()` therefore clears `EIE_4` itself. Any new call to `uart0_init()` must do the same. (Found 2026-11-14: transfers died after the first Sleep wake, because only the boot path cleared EIE.)
+- Check the vector table in the built hex (vector n is at `0x03 + 8n`) before enabling any interrupt bit. An ISR declared `static` in a file other than `main.c` gets no vector entry.
 
 ## SPI
 

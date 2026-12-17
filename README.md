@@ -293,6 +293,7 @@ web pages are the app.
 
 | Document | Contents |
 |---|---|
+| [AGENTS.md](AGENTS.md) | For AI agents: boards, rules, where things are, and the `shelfkit` MCP that controls the running server |
 | [InkServices.md](Documentation/InkServices.md) | The apps vision: what InkServices are for, the app ideas |
 | [InkLayout.md](Documentation/InkLayout.md) | The layout language, renderer, skill file and status |
 | [plans/2026-11-11-inkservices.md](Documentation/plans/2026-11-11-inkservices.md) | The implementation plan, progress and roadmap |

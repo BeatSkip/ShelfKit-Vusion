@@ -140,22 +140,14 @@ def check_server(report: Report) -> None:
 
 
 def check_fonts(report: Report) -> None:
-    from PIL import ImageFont
+    """The fonts ship with the server (shelfkit/fonts), so one is only absent from a bad copy."""
     sys.path.insert(0, str(SERVER))
     from shelfkit import service_image
-    missing = []
-    for names in (service_image.MONO_FONTS, service_image.SANS_FONTS, service_image.TEXT_FONTS):
-        for name in names:
-            try:
-                ImageFont.truetype(name, 12)
-                break
-            except OSError:
-                continue
-        else:
-            missing.append(names[-1])
-    if missing:
-        report.line(OPTIONAL, "Fonts", f"no {', '.join(missing)}: text on tags will look rough",
-                    "sudo apt install fonts-dejavu-core" if LINUX else "Install the DejaVu fonts")
+    try:
+        for mono, bold in service_image.FONT_FILES:
+            service_image.font(12, mono=mono, bold=bold)
+    except OSError as exc:
+        report.line(MISSING, "Fonts", f"cannot read {service_image.FONT_DIR}: {exc}", "git restore ShelfKit-Server/shelfkit/fonts")
     else:
         report.line(OK, "Fonts", "for text on tags")
 

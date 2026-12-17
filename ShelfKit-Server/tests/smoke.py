@@ -1169,6 +1169,9 @@ def main() -> int:
             check("MCP initialize replies with tools capability",
                   init_r["result"]["protocolVersion"] == "2025-06-18"
                   and "tools" in init_r["result"]["capabilities"], init_r)
+            check("MCP initialize tells the agent what ShelfKit is and where to read on",
+                  all(w in init_r["result"].get("instructions", "")
+                      for w in ("shelfkit_status", "Ganymede", "AGENTS.md")), init_r)
             list_r = mcp_server.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             tool_names = {t["name"] for t in list_r["result"]["tools"]}
             check("MCP tools/list exposes status, log and restart",

@@ -32,6 +32,16 @@ from shelfkit import flasher, supervisor  # noqa: E402
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_URL = "http://127.0.0.1:8765"
 
+# Sent to the agent when it connects, so it knows the basics without reading the repo.
+INSTRUCTIONS = """\
+ShelfKit drives e-paper shelf tags over radio hubs attached to this PC. Start with shelfkit_status.
+Tags are named by a 4-digit hex id (B0CD). Tag models: Europa (2.6", hub Galileo, 868 MHz) and
+Ganymede (7.4", hub Juno, 2.4 GHz). Hubble is a power meter.
+A queued change reaches a tag at its next check-in, which can take minutes, and every picture costs
+battery. Firmware updates and pushes touch real hardware: do them only when the user asks.
+In the ShelfKit repository, AGENTS.md has the boards, the rules and where everything is, and
+Documentation/fleet/<name>.md has one page per board."""
+
 
 def _base_url() -> str:
     return (os.environ.get("SHELFKIT_URL") or DEFAULT_URL).rstrip("/")
@@ -706,6 +716,7 @@ def handle_message(msg: dict) -> dict | None:
                 "protocolVersion": version,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "shelfkit", "version": "1.0.0"},
+                "instructions": INSTRUCTIONS,
             },
         }
 

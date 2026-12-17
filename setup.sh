@@ -29,4 +29,10 @@ if ! cmp -s "$REQ" "$STAMP"; then
     cp "$REQ" "$STAMP"
 fi
 
+# Claude Code looks for skills in .claude/skills; the real ones are in .agents/skills
+if [ ! -e "$ROOT/.claude/skills" ]; then
+    mkdir -p "$ROOT/.claude"
+    ln -s ../.agents/skills "$ROOT/.claude/skills"
+fi
+
 exec "$VENV/bin/python" "$ROOT/ShelfKit-Firmware/tooling/check-setup.py" "$@"

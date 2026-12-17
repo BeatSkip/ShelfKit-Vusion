@@ -59,6 +59,14 @@ Facts that matter:
 
 - **Fault 1 (found)**: `log_putc()` set `U0CTRL` bit 3 (U0TXIE) after every character. Nothing cleared it, so libmf's UART veto made `wtimer_cansleep()` false forever and the MCU only ever reached Standby. Switch: `SHELF_FIX_UART_SLEEP` (default **0** = old behaviour).
 - **Fault 2 (fixed)**: `OSCFORCERUN |= 0x04` forced XOSC on with no crystal. The bootloader still does this on every reset, so the app calls `turn_off_xosc()` (`SHELF_FIX_XOSC=1`). In the comparison test this alone stopped the fast voltage drop.
+- **Root cause found (2026-11-14), fix written, not yet installed or tested on hardware:** the bootloader at 0x0000 ran a full boot on every Sleep wake. Damage:
+  - it clobbered the app's IRAM 0x08-0x7F
+  - it never set `GPIOENABLE`
+  - it forced XOSC on
+  - `run_application()` reset `CLKCON`/`WTCFGB`/`IE`
+  - an NFC tap sent it into the command loop
+
+  `platform/ax8052/bootloader/src/crtstart.asm` now jumps straight to the app when `PCON.WAKEUP` is set and libmf's marker (IRAM 0xFF=0xBE, 0xFE=0x37) is present. `fw_rx.c` `cpu_reset()` clears the marker before SWRESET. `__sdcc_gsinit_startup` must stay at 0xD838. The new bootloader can't be installed over OTA or the serial bootloader. The history below is kept for context.
 - **With real Sleep enabled the tag never comes back** (builds C/D). Most likely cause, unproven: wake restarts at 0x0000 = **the bootloader**, which knows nothing about `enter_sleep_cont`. It resets SP, rewrites the ports, recalibrates, powers the flash rail and leaves `GPIOENABLE=0`. Other suspects:
   - the resume marker at IRAM 0xFD-0xFF colliding with a full stack
   - `wtimer_init()` keeping the queue on a wake

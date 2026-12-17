@@ -8,6 +8,7 @@ No pytest, no hardware, no internet (git clones a local repository). Exit code 0
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -146,6 +147,15 @@ def test_fonts() -> None:
     missing = [c for c in "\u00e9\u00e8\u00eb\u00ef\u00fc\u00f1\u00df\u20ac\u00b0\u2013\u2026"
                if made[False, False].getmask(c).getbbox() == made[False, False].getmask("\uffff").getbbox()]
     check("accents and signs are in the font", not missing, missing)
+    # setup.cmd looks at the fonts too; it broke once when they moved into the server
+    path = SERVER.parent / "ShelfKit-Firmware" / "tooling" / "check-setup.py"
+    spec = importlib.util.spec_from_file_location("check_setup", path)
+    setup = importlib.util.module_from_spec(spec)
+    sys.modules["check_setup"] = setup
+    spec.loader.exec_module(setup)
+    report = setup.Report()
+    setup.check_fonts(report)
+    check("the setup script finds them", report.failed == 0 and report.absent == 0)
     widths = [round(font(s, bold=b).getlength(text)) for s in (10, 12, 16, 24) for b in (False, True)]
     check("text takes the same room everywhere", widths == WIDTHS, widths)
 
