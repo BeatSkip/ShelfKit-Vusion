@@ -109,7 +109,7 @@ def same_port(a: str, b: str) -> bool:
 # Europa tag or a Galileo hub. The AX8052 ones are shelfkit-europa*, shelfkit-galileo* and
 # shelfkit-ax8052-bootloader*. The names before the fleet layout (2026-12-15) are listed too.
 OTHER_FAMILIES = ("shelfkit-io", "shelfkit-ganymede", "shelfkit-saturn", "shelfkit-juno",
-                  "shelfkit-mariner", "shelfkit-voyager", "shelfkit-hubble",
+                  "shelfkit-mariner", "shelfkit-voyager", "shelfkit-hubble", "shelfkit-portable",
                   "shelfkit-texas", "shelfkit-silabs", "shelfkit-solum", "shelfkit-g1probe",
                   "shelfkit-rp2350", "shelfkit-power-meter")
 # board ids (shelfboard.h) of the images this flasher may program: Europa, Galileo

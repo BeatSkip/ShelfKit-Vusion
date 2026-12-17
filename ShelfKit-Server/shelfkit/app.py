@@ -2394,7 +2394,10 @@ class App:
         # AX8052 images, and Ganymede's (EFR32FG22, 24-bit OTA): the serial flasher leaves
         # those to Simplicity Commander, but the radio can carry them
         ota = [f for f in files
-               if axsem_image(f.name) or f.name.lower().startswith("shelfkit-ganymede")]
+               if axsem_image(f.name) or f.name.lower().startswith(
+                   ("shelfkit-ganymede", "shelfkit-portable-ganymede"))]
+        # ShelfKit-Portable fits the same board but is a choice: never the preselected one
+        ota.sort(key=lambda f: f.name.lower().startswith("shelfkit-portable"))
         for path in ota[:12]:
             try:
                 stat = path.stat()

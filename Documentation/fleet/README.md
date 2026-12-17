@@ -89,6 +89,9 @@ The ID is used in three places:
   application and bootloader both make the same check.
   Serial and debugger flashing are not checked, so they still work for recovery and downgrades.
 
+**ShelfKit-Portable** firmware is not a new board: `shelfkit-portable-ganymede-*.hex` runs on a Ganymede
+and uses its ID `0x13`. See [ShelfKit-Portable](../../ShelfKit-Portable/README.md).
+
 ## Telling boards apart
 
 - **Europa**: 2.6" BWR, an onsemi AX8052F143 by the panel FPC, an NFC antenna, one CR2450.
