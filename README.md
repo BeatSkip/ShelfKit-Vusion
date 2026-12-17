@@ -301,6 +301,7 @@ web pages are the app.
 | [ota-update.md](Documentation/ota-update.md) | How an over-the-air update is stored, verified and applied |
 | [tag-identity.md](Documentation/tag-identity.md) | The identity record and flash sector map |
 | [power-deepdive.md](Documentation/power-deepdive.md) | The CR2450 budget and power options |
+| [power-study-hubble-2026-12-18.md](Documentation/power-study-hubble-2026-12-18.md) | Europa: measured ~525 µA sleep floor that no firmware setting changes, what was ruled out, hardware tests next |
 | [nfc-field-detect.md](Documentation/nfc-field-detect.md) | NFC wake-on-field: pin, EEPROM config, findings |
 | [fleet/README.md](Documentation/fleet/README.md) | **Every board by fleet name** (Europa, Io, Ganymede, Galileo, Juno, Voyager, Hubble...): which firmware, release file, programmer and hub each one needs; one page per board |
 | [ganymede-bringup.md](Documentation/ganymede-bringup.md) | Ganymede 7.4" BWRY (EFR32FG22) bring-up, SWD unlock/flashing, RAIL, multi-colour ECO, EM2 sleep and 24-bit OTA guide |

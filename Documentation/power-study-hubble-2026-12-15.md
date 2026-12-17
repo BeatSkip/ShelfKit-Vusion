@@ -61,3 +61,5 @@ Because `3DEA` also drained a CR2450 in 24.0 days on `1.1.0-54` (`~884 µA`) whi
 3. **AX8052 `enter_deepsleep()` (`PCON = 0x03`, `100 nA` spec) vs `enter_sleep_cont()` (`PCON = 0x0E`):** Immediately splits MCU-internal draw (XRAM/sleep path/clocks) from AX5043/external PCB draw.
 
 *(When testing over wire via AXSDB or serial bootloader, recover `5F6C` first and keep `OSCFORCERUN |= 0x08` intact so `wtimer0` keeps waking cleanly.)*
+
+Follow-up: [power-study-hubble-2026-12-18.md](power-study-hubble-2026-12-18.md) tested the remaining suspects on the board; none of them moves the floor.
