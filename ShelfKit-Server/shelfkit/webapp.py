@@ -47,6 +47,7 @@ long-lived poll connection per browser tab. The API is small and boring:
     POST /api/hubs/add             {"port": "COM5", "baud": 115200, "name": ""} add another hub;
                                    answers with its pane "key"
     POST /api/pane/<key>/port      {"port": "COM5", "baud": 115200} move a listed pane to that port
+    POST /api/pane/<key>/rename    {"label": "Living room"}  your own name for a hub; "" = none
     POST /api/pane/<key>/reset     one 100 ms RTS pulse
     POST /api/pane/<key>/send      {"text": "P", "hex": false, "eol": "lf"|"cr"|"crlf"|"none"}
                                    debug: write those bytes to the port, echoed in the log
@@ -541,6 +542,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 result = self.app.change_port(key, body.get("port"), body.get("baud"))
             return self._pane_result(result)
+        elif action == "rename":
+            return self._pane_result(self.app.rename_hub(key, str(body.get("label") or "")))
         elif action == "clear":
             self.app.clear_pane(key)
         elif action == "heartbeat":

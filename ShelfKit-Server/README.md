@@ -143,6 +143,10 @@ its own. **Add hub** (top of the Hubs screen, or on Fleet when there is no hub) 
 with the detected serial ports, `/dev/serial0` included on a Raspberry Pi. Pick one, or type it,
 and the port opens straight away; a port that won't open adds nothing and says why.
 
+**Rename** on a hub's page gives it a name of your own ("Living room"), up to 24 characters, shown
+wherever the page shows the hub. Empty brings back the board's name. The log and the command line keep
+the pane's own name; the MCP tools accept either.
+
 ### Several hubs
 
 Hubs run side by side, e.g. **Galileo** (868 MHz, Europa tags) and **Juno** (2.4 GHz, Ganymede

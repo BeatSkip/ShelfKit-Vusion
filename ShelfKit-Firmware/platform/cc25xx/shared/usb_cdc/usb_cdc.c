@@ -431,6 +431,11 @@ int16_t usb_cdc_getc(void)
     return rx_ring[rx_tail++];
 }
 
+uint8_t usb_cdc_waiting(void)
+{
+    return rx_tail != rx_head;
+}
+
 void usb_cdc_putc(uint8_t c)
 {
     uint16_t next = (uint16_t)((txr_head + 1) % TX_RING);

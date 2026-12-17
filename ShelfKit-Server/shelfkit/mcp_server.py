@@ -105,7 +105,8 @@ def _resolve_hub_pane(state: dict, requested: str | None) -> str:
     if requested:
         want = requested.strip().lower()
         for p in panes:
-            if want in (str(p.get("key", "")).lower(), str(p.get("name", "")).lower()):
+            if want in (str(p.get("key", "")).lower(), str(p.get("name", "")).lower(),
+                        str(p.get("label") or "").lower()):
                 return str(p["key"])
         raise ValueError(f"unknown pane {requested!r}; available: {[p.get('key') for p in panes]}")
     hub_key = state.get("hub")
@@ -125,6 +126,7 @@ def _hubs_summary(state: dict) -> list[dict]:
         out.append({
             "pane": hub.get("key"),
             "name": hub.get("name"),
+            "label": hub.get("label"),
             "hub": hub.get("title"),
             "radio": hub.get("radio_text"),
             "port": hub.get("port"),

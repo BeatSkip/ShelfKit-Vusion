@@ -282,6 +282,7 @@ class Pane:
         # Removed on the Hubs screen: no port, not opened, not listed, also across restarts
         # and over a port on the command line, until "Add hub" brings it back.
         self.removed = False
+        self.label: str | None = None       # the user's own name for this hub ("Living room")
         # the last heartbeat: state None (not checked) | "checking" | "ok" | "fail"
         self.heartbeat: dict = {"state": None, "at": None, "ms": None, "why": None}
         # the hub LED setting this hub has confirmed ("OK led 0|1"); None = not sent since
@@ -311,6 +312,7 @@ class Pane:
         return {
             "key": self.key,
             "name": self.spec.name,
+            "label": self.label,
             "port": self.spec.port,
             "baud": self.spec.baud,
             "live_baud": worker.live_baud,
@@ -473,6 +475,7 @@ class App:
             port = saved.get(f"pane.{key}.port")
             pane.hub_role = pane.added or bool(saved.get(f"pane.{key}.hub"))
             baud = saved.get(f"pane.{key}.baud")
+            pane.label = str(saved.get(f"pane.{key}.label") or "") or None
             if saved.get(f"pane.{key}.removed"):
                 pane.removed = True
                 pane.spec.port = pane.worker.spec.port = ""
@@ -1210,7 +1213,8 @@ class App:
             for key in self.keys:
                 pane = self.panes[key]
                 ports[pane.spec.name] = pane.spec.port
-                if want and want not in (key.lower(), pane.spec.name.strip().lower()):
+                if want and want not in (key.lower(), pane.spec.name.strip().lower(),
+                                         (pane.label or "").lower()):
                     continue
                 for _seq, arrival, stamp, text in pane.log:
                     if arrival > max_arrival:
@@ -1572,7 +1576,7 @@ class App:
                 "tag_info": detail,
                 "hub": self.hub_key(),          # the primary one
                 "hubs": [{name: p[name] for name in
-                          ("key", "name", "title", "port", "open", "status", "radio_text",
+                          ("key", "name", "label", "title", "port", "open", "status", "radio_text",
                            "tags", "caps", "heartbeat", "airtime")}
                          for p in pane_states if p["is_hub"] and not p["removed"]],
                 "display_hub": self.display_key(),
@@ -1724,7 +1728,7 @@ class App:
             target = user or (primary if key is None and vacant else None)
         if user is not None and self._known_hub(user.key) and user.worker.is_open:
             return {"ok": False, "error": f"{port} is already used by "
-                    f"{self._hub_title(user.key) or user.spec.name}"}
+                    f"{user.label or self._hub_title(user.key) or user.spec.name}"}
         if target is not None:
             was = target.hub_role
             self._set_role(target, True)
@@ -1761,6 +1765,28 @@ class App:
         self._save_hubs()
         return {**result, "key": key}
 
+    def rename_hub(self, key: str, label: str | None) -> dict:
+        """The user's own name for a hub; empty = back to its board name. Only what is shown
+        changes: the pane keeps its key and its name on the command line and in the log."""
+        label = " ".join((label or "").split())
+        if len(label) > 24:
+            return {"ok": False, "error": "a name is at most 24 characters"}
+        with self.lock:
+            pane = self.panes.get(key)
+            if pane is None:
+                return {"ok": False, "error": f"no pane {key}"}
+            for other in self.panes.values():
+                if other is pane or not label:
+                    continue
+                for used in (other.label, other.spec.name, other.key):
+                    if used and used.casefold() == label.casefold():
+                        return {"ok": False, "error": f"there is already a hub or port named {used}"}
+            pane.label = label or None
+        self._save_setting(f"pane.{key}.label", label)
+        self._event("settings", None, f"{pane.spec.name} "
+                    + (f"renamed to {label}" if label else "has no name of its own any more"))
+        return {"ok": True, "key": key}
+
     def _set_role(self, pane: Pane, hub: bool) -> None:
         pane.hub_role = hub
         if not pane.added:
@@ -1776,7 +1802,7 @@ class App:
             self._fastbaud_failed.discard(key)
         pane.worker.close()
         if self.store is not None:
-            for field in ("port", "baud", "removed", "hub_port"):
+            for field in ("port", "baud", "removed", "hub_port", "label"):
                 self.store.forget_setting(f"pane.{key}.{field}")
 
     def remove_pane(self, key: str) -> dict:
@@ -1798,6 +1824,7 @@ class App:
             # its tags find their hub again at their next poll
             self.tag_hub = {a: k for a, k in self.tag_hub.items() if k != key}
             pane.removed = True
+            pane.label = None
             pane.heartbeat = {"state": None, "at": None, "ms": None, "why": None}
             pane.spec.port = pane.worker.spec.port = ""
             self.status = f"{pane.spec.name} removed"
@@ -1814,6 +1841,7 @@ class App:
             self._set_role(pane, False)
             self._save_setting(f"pane.{key}.port", "")
             self._save_setting(f"pane.{key}.hub_port", "")
+            self._save_setting(f"pane.{key}.label", "")
             self._save_setting(f"pane.{key}.removed", True)
         self._event("settings", None, f"{pane.spec.name} removed"
                     + (f" (was {old_port})" if old_port else ""))

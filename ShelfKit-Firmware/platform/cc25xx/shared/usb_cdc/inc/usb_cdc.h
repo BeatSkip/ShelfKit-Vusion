@@ -33,6 +33,7 @@
 void usb_cdc_init(void);
 void usb_cdc_poll(void);                /* call often: from the main loop and while waiting */
 int16_t usb_cdc_getc(void);             /* -1 when nothing is waiting */
+uint8_t usb_cdc_waiting(void);          /* 1 when usb_cdc_getc() has a byte */
 void usb_cdc_putc(uint8_t c);           /* buffered; drops when the host stops reading */
 uint8_t usb_cdc_configured(void);
 uint8_t usb_cdc_dtr(void);              /* 1 while a terminal holds the port open */

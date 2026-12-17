@@ -45,6 +45,10 @@ static void led_set(uint8_t pin, uint8_t on)
         return;
     bit = (uint8_t)(1u << (pin & 0x07));
     level = HUB_LED_ACTIVE_HIGH ? on : (uint8_t)!on;
+#ifdef HUB_LED_GREEN_LOW
+    if (pin == HUB_LED_GREEN)
+        level = (uint8_t)!on;
+#endif
     switch (pin >> 4) {
     case 0:
         P0DIR |= bit;
@@ -73,6 +77,35 @@ static void fatal(void)
     for (;;)
         led_pulse(HUB_LED_RED, 200), cc_delay_ms(800);
 }
+
+#ifdef HUB_LED_QUIET
+/* Juno: green for a moment at start-up, red only for a fault, dark otherwise.
+ *   red solid   = the clock or the 1 ms timer did not start
+ *   red blinks  = the radio did not start
+ *   red 1 s     = the radio could not send an answer to a tag */
+static uint8_t __xdata red_lit;
+static uint16_t __xdata red_t0;
+
+static void led_fault(void)
+{
+    led_set(HUB_LED_RED, 1);
+    red_lit = 1;
+    red_t0 = cc_ms();
+}
+
+static void check_timer(void)
+{
+    uint16_t t0 = cc_ms();
+    volatile uint16_t n;
+
+    for (n = 0; n < 60000u; n++)        /* well over 10 ms */
+        if (cc_ms() != t0)
+            return;
+    led_set(HUB_LED_RED, 1);
+    for (;;)
+        ;
+}
+#endif
 
 /* ── state ────────────────────────────────────────────────────────────── */
 
@@ -326,7 +359,13 @@ static void log_banner(void)
     log_hex16(SHELF_NODE_ID);
     log_puts(" net ");
     log_hex8(SHELF_NET_ID);
+#ifdef CC253X
+    log_puts(" dump=1 batch=1 show=0");
+    cc_pins_puts(" fastbaud=460800");   /* USB has no baud rate: only the pins offer it */
+    log_puts(" board=");
+#else
     log_puts(" dump=1 batch=1 show=0 board=");
+#endif
     log_hex8(SHELF_BOARD_ID);
     log_puts(" led=");
     log_dec(hub_led);
@@ -371,8 +410,40 @@ static void cmd_prearm(void)
     log_puts(i == PREARM_SLOTS ? "ERR full\r\n" : "OK data\r\n");
 }
 
+#ifdef CC253X
+/* H4 / H1: the pins at 460800 / 115200 baud, the same command as on Galileo. The host has to
+ * send P or V at the new speed within 3 s, or the pins go back to 115200. Over USB there is no
+ * such command. */
+static uint8_t __xdata pins_confirm;
+static uint16_t __xdata pins_t0;
+
+static void cmd_baud(void)
+{
+    if (!cc_host_on_pins()) {
+        log_puts("ERR cmd\r\n");
+        return;
+    }
+    if (line_len < 2 || (line[1] != '1' && line[1] != '4')) {
+        log_puts("ERR baud\r\n");
+        return;
+    }
+    if (blk_active || sl_busy()) {
+        log_puts("ERR busy\r\n");
+        return;
+    }
+    pins_confirm = line[1] == '4';
+    log_puts(pins_confirm ? "OK baud 460800\r\n" : "OK baud 115200\r\n");
+    cc_pins_baud(pins_confirm);
+    pins_t0 = cc_ms();
+}
+#endif
+
 static void host_line(void)
 {
+#ifdef CC253X
+    if (cc_host_on_pins() && !line_overflow && line_len && (line[0] == 'P' || line[0] == 'V'))
+        pins_confirm = 0;
+#endif
     if (line_overflow) {
         log_puts("ERR len\r\n");
     } else if (line_len) {
@@ -409,6 +480,11 @@ static void host_line(void)
                 log_puts("ERR hex\r\n");
             }
             break;
+#ifdef CC253X
+        case 'H':
+            cmd_baud();
+            break;
+#endif
         case 'S':
             cmd_send();
             break;
@@ -432,6 +508,11 @@ static void host_poll(void)
         if (c == '\n') {
             host_line();
             return;         /* one command per pass: let the radio run between lines */
+#ifdef CC253X
+        } else if (c == HOST_DROP_LINE) {
+            line_len = 0;
+            line_overflow = 0;
+#endif
         } else if (c != '\r') {
             if (line_len < LINE_MAX)
                 line[line_len++] = (char)c;
@@ -492,7 +573,12 @@ static void on_rx(const struct sl_rx __xdata *rx)
             rsp[SM_RSP_CMD] = SM_CMD_DATA;
         rsp[SM_RSP_RSSI] = (uint8_t)(int8_t)rx->rssi;
         rsp[SM_RSP_DELAY] = delay_hint;
+#ifdef HUB_LED_QUIET
+        if (sl_reply(rx, SL_T_POLL_RSP, rsp, SM_RSP_LEN) == SL_ERR_RADIO)
+            led_fault();
+#else
         sl_reply(rx, SL_T_POLL_RSP, rsp, SM_RSP_LEN);   /* answer first: the tag waits 60 ms */
+#endif
         log_puts("RSP ");
         log_hex16(rx->src);
         log_puts(" cmd=");
@@ -507,79 +593,21 @@ static void on_rx(const struct sl_rx __xdata *rx)
     }
 }
 
-#ifdef HUB_BOOT_DIAG
-/* Start-up stages on the LEDs, without the timer:
- *   3 green blinks  = main() reached (and which LED is green)
- *   red solid       = stuck in cc_clock_init
- *   red, 2 dark gaps, then solid = clock done, stuck in/after cc_timer_init (interrupt storm)
- *   red fast blink  = clock done, the 1 ms timer does not tick
- *   red off         = timer ticks; the rest of the boot follows */
-static void diag_spin(uint16_t n)
-{
-    volatile uint16_t i;
-
-    for (i = 0; i < n; i++)
-        ;
-}
-
-static void boot_diag_start(void)
-{
-    uint8_t k;
-
-    for (k = 0; k < 3; k++) {
-        led_set(HUB_LED_GREEN, 1);
-        diag_spin(30000);
-        led_set(HUB_LED_GREEN, 0);
-        diag_spin(30000);
-    }
-}
-
-static void boot_diag_clock(void)
-{
-    uint8_t k;
-
-    for (k = 0; k < 2; k++) {           /* two dark gaps in the red: the clock switch is done */
-        led_set(HUB_LED_RED, 0);
-        diag_spin(40000);
-        led_set(HUB_LED_RED, 1);
-        diag_spin(40000);
-    }
-}
-
-static void boot_diag_timer(void)
-{
-    uint8_t on = 0;
-
-    while (cc_ms() < 500) {
-        on ^= 1;
-        led_set(HUB_LED_RED, on);
-        diag_spin(15000);
-    }
-    led_set(HUB_LED_RED, 0);
-}
-#endif
-
 void main(void)
 {
-#ifdef HUB_BOOT_DIAG
-    boot_diag_start();
-#endif
     led_set(HUB_LED_RED, 1);            /* red while booting: stuck red = hung in init */
     cc_clock_init();
-#ifdef HUB_BOOT_DIAG
-    boot_diag_clock();
+#ifdef HUB_LED_QUIET
+    led_set(HUB_LED_RED, 0);            /* too short to see when the clock starts */
 #endif
     cc_timer_init();
-#ifdef HUB_BOOT_DIAG
-    boot_diag_timer();
+#ifdef HUB_LED_QUIET
+    check_timer();
 #endif
     cc_uart_init();
     led_set(HUB_LED_GREEN, 0);
     led_set(HUB_LED_RED, 0);
 
-#ifdef HUB_BOOT_DIAG
-    led_set(HUB_LED_RED, 1);            /* red: banner + radio init */
-#endif
     log_nl();
     log_banner();
     if (sl_init(SHELF_NODE_ID, SHELF_NET_ID, on_rx, on_done) != SL_OK) {
@@ -587,9 +615,6 @@ void main(void)
         fatal();
     }
     log_puts("radio ok, listening\r\n");
-#ifdef HUB_BOOT_DIAG
-    led_set(HUB_LED_RED, 0);
-#endif
     led_pulse(HUB_LED_GREEN, HUB_LED_BOOT_MS);
 
     for (;;) {
@@ -623,17 +648,19 @@ void main(void)
 #endif
             }
             dtr_was = d;
-#ifdef HUB_BOOT_DIAG
-            {
-                /* heartbeat: red toggles every 256 ms while this loop runs;
-                 * green = USB configured */
-                uint8_t cfg = usb_cdc_configured();
-
-                if (!led_lit)
-                    led_set(HUB_LED_GREEN, cfg);
-                led_set(HUB_LED_RED, (uint8_t)((cc_ms() >> 8) & 1));
+#ifdef HUB_LED_QUIET
+            if (red_lit && (uint16_t)(cc_ms() - red_t0) >= HUB_LED_FAULT_MS) {
+                led_set(HUB_LED_RED, 0);
+                red_lit = 0;
             }
 #endif
+        }
+#endif
+#ifdef CC253X
+        if (pins_confirm && (uint16_t)(cc_ms() - pins_t0) > 3000) {
+            pins_confirm = 0;
+            cc_pins_baud(0);
+            cc_pins_puts("OK baud 115200\r\n");
         }
 #endif
         sl_poll();

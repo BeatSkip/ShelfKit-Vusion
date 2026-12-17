@@ -529,6 +529,8 @@
                 <span id="hub-sub" class="dim"></span>
               </div>
               <span id="hub-pill" class="pill"></span>
+              <button id="hub-rename" type="button"
+                      title="Give this hub a name of your own">Rename</button>
               <button id="hub-port" type="button"
                       title="Move it to another serial port">Change port</button>
               <button id="hub-remove" class="danger" type="button"
@@ -1202,6 +1204,22 @@
       <div class="row add-hub-actions">
         <button id="add-hub-cancel" type="button">Cancel</button>
         <button id="add-hub-ok" class="primary" type="submit">Add hub</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="rename-hub" class="add-hub" aria-labelledby="rename-hub-title">
+    <form id="rename-hub-form" novalidate>
+      <h2 id="rename-hub-title">Rename hub</h2>
+      <p class="hint" id="rename-hub-hint"></p>
+      <div class="setting-fields">
+        <label>Name
+          <input id="rename-hub-name" type="text" maxlength="24" autocomplete="off" placeholder="Living room">
+        </label>
+      </div>
+      <p id="rename-hub-error" class="warning" hidden></p>
+      <div class="row add-hub-actions">
+        <button id="rename-hub-cancel" type="button">Cancel</button>
+        <button class="primary" type="submit">Save name</button>
       </div>
     </form>
   </dialog>

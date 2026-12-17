@@ -63,12 +63,25 @@ uint16_t cc_random(void);
  * timed with Timer 3; nothing is received. */
 
 /* On the CC2531 (CC253X defined) the "UART" is the USB CDC serial port (usb_cdc.c):
- * cc_uart_init() brings USB up, host_rx_getc() and cc_uart_putc() also service it. */
+ * cc_uart_init() brings USB up, host_rx_getc() and cc_uart_putc() also service it.
+ *
+ * At the same time USART0 runs on P0_2 (RX) / P0_3 (TX), 115200 8N1: the first two pins of the
+ * stick's IO connector. Both links take commands, one whole line at a time, and both get every
+ * line printed. Nothing has to be chosen; a link with nobody on it costs nothing. */
+#ifdef CC253X
+#define HOST_DROP_LINE  0x18            /* from host_rx_getc(): forget the line so far, its sender
+                                         * went quiet halfway and the other link has something */
+uint8_t cc_host_on_pins(void);          /* 1: the last byte read came from the pins */
+void cc_pins_puts(const char *s);       /* print on the pins only */
+void cc_pins_baud(uint8_t fast);        /* 1: 460800, 0: 115200; waits for what is being sent */
+void cc_urx0_isr(void) __interrupt(URX0_VECTOR);
+void cc_utx0_isr(void) __interrupt(UTX0_VECTOR);
+#endif
 
 /* ISRs: keep these prototypes visible to main.c (see above) */
 void cc_t1_isr(void) __interrupt(T1_VECTOR);
 #if defined(CC253X) || defined(CC_LOG_SOFT_PIN)
-/* no UART receive interrupt */
+/* its own, above, or no UART receive interrupt */
 #elif CC_UART == 0
 void cc_urx_isr(void) __interrupt(URX0_VECTOR);
 #else

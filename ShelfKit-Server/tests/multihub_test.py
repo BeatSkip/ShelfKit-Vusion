@@ -542,6 +542,47 @@ def test_add_hubs(tmp: Path) -> None:
     store.close()
 
 
+def test_rename(tmp: Path) -> None:
+    print("renaming a hub")
+    path = tmp / "rename.db"
+    store = Store(path)
+    app, _a, _b = two_hubs(store)
+    server = webapp.serve(app, "127.0.0.1", 0)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    code, got = call(base, "POST", "/api/pane/b/rename", {"label": "  Living room "})
+    hubs = {h["key"]: h for h in call(base, "GET", "/api/state")[1]["hubs"]}
+    check("it has the new name", code == 200 and hubs["b"].get("label") == "Living room", got)
+    check("... and is still known as a Juno", hubs["b"]["title"] == "Juno")
+    check("the other hub has none", hubs["a"].get("label") is None, hubs["a"])
+    code, got = call(base, "POST", "/api/pane/a/rename", {"label": "living ROOM"})
+    check("two hubs can't share a name", code == 409 and "Living room" in got["error"], got.get("error"))
+    code, got = call(base, "POST", "/api/pane/a/rename", {"label": "x" * 25})
+    check("a name is at most 24 characters", code == 409, got.get("error"))
+    code, got = call(base, "POST", "/api/pane/a/rename", {"label": "a"})
+    check("a name that is another pane's key or own name is refused",
+          call(base, "POST", "/api/pane/a/rename", {"label": "B"})[0] == 409)
+    call(base, "POST", "/api/pane/a/rename", {"label": ""})
+    state = call(base, "GET", "/api/state")[1]
+    check("the MCP tools find it by name", mcp_server._resolve_hub_pane(state, "living room") == "b")
+    check("... and show the name", mcp_server._hubs_summary(state)[1].get("label") == "Living room")
+    server.shutdown()
+    server.server_close()
+    close(app)
+    store.close()
+
+    store = Store(path)
+    app = App([PortSpec("A", "COM_A"), PortSpec("B", "COM_B")], store=store)
+    check("the name survives a restart", app.panes["b"].label == "Living room")
+    app.rename_hub("b", "")
+    check("an empty name takes it away", app.panes["b"].label is None)
+    app.rename_hub("b", "Attic")
+    app.remove_pane("b")
+    check("removing the hub forgets its name", app.panes["b"].label is None
+          and not store.settings().get("pane.b.label"))
+    close(app)
+    store.close()
+
+
 def test_promote(tmp: Path) -> None:
     print("a hub on the second port")
     PORTS.clear()
@@ -717,7 +758,8 @@ def main() -> int:
         for test in (lambda: test_two_hubs(tmp), test_routing_rules,
                      lambda: test_board_from_hub(tmp), lambda: test_picture_not_shown(tmp),
                      test_report_is_no_tap, test_single_hub,
-                     lambda: test_add_hubs(tmp), lambda: test_promote(tmp),
+                     lambda: test_add_hubs(tmp), lambda: test_rename(tmp),
+                     lambda: test_promote(tmp),
                      lambda: test_restart_reopens_open_panes(tmp)):
             test()
     print("\n" + ("ALL PASS" if not FAILED else "FAILED: " + ", ".join(FAILED)))

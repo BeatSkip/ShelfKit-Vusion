@@ -186,6 +186,7 @@ const ui = {
   hubPill: $("hub-pill"),
   hubRemove: $("hub-remove"),
   hubPort: $("hub-port"),
+  hubRename: $("hub-rename"),
   hubTabs: $("hub-tabs"),
   hubTabPanel: $("hub-tab-panel"),
   hubRows: $("hub-rows"),
@@ -2454,17 +2455,20 @@ const SHELF_COLOURS = ["#C2410C", "#15803D", "#1D4ED8", "#7E22CE", "#B45309", "#
 function isHubPane(pane) {
   return pane.is_hub ?? pane.key === state?.hub;
 }
-/** A hub's fleet name (from its banner), with the pane's name when two hubs share it. */
+/** The name you gave a hub, or its fleet name (from its banner), with the pane's name when two
+ *  hubs share it. */
 function paneTitle(pane) {
   if (!isHubPane(pane)) return "Tag on serial";
+  if (pane.label) return pane.label;
   if (!pane.title) return pane.added ? pane.name : "ShelfKit hub";
   const twin = (state?.panes || []).some((other) => other.key !== pane.key
-    && !other.removed && other.title === pane.title);
+    && !other.removed && !other.label && other.title === pane.title);
   return twin ? `${pane.title} (${pane.name})` : pane.title;
 }
 function paneKind(pane) {
   if (!isHubPane(pane)) return "Debug port";
-  return pane.radio_text ? `Hub · ${pane.radio_text}` : "Hub";
+  // a renamed hub still says which board it is
+  return [pane.label && pane.title ? pane.title : "Hub", pane.radio_text].filter(Boolean).join(" · ");
 }
 /** The tags that check in through one hub. */
 function rowsOf(pane, rows) {
@@ -2491,6 +2495,48 @@ async function removePane(pane) {
     toast(`Couldn't remove it: ${err.message}`, "bad");
   }
 }
+
+// ── rename hub ─────────────────────────────────────────────────────────────
+const renameUi = {
+  key: null,
+  dialog: $("rename-hub"),
+  form: $("rename-hub-form"),
+  hint: $("rename-hub-hint"),
+  name: $("rename-hub-name"),
+  error: $("rename-hub-error"),
+  cancel: $("rename-hub-cancel"),
+};
+
+function renameHub() {
+  const pane = (state?.panes || []).find((item) => item.key === hubsView);
+  if (!pane) return;
+  renameUi.key = pane.key;
+  renameUi.name.value = pane.label || "";
+  setText(renameUi.hint, `Leave it empty to show ${pane.title || "the standard name"} again.`);
+  renameUi.error.hidden = true;
+  renameUi.dialog.showModal();
+  renameUi.name.select();
+}
+
+renameUi.cancel.addEventListener("click", () => renameUi.dialog.close());
+renameUi.form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const response = await fetch(`/api/pane/${renameUi.key}/rename`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: renameUi.name.value }),
+    });
+    const result = await response.json();
+    if (result.state) render(result.state);
+    if (!result.ok) throw new Error(result.error || "the server refused it");
+    renameUi.dialog.close();
+    toast(renameUi.name.value.trim() ? "Hub renamed." : "Hub name removed.");
+  } catch (err) {
+    renameUi.error.hidden = false;
+    setText(renameUi.error, `Not renamed: ${err.message}`);
+  }
+});
 
 // ── add hub: a dialog that picks the serial port ───────────────────────────
 const addUi = {
@@ -2801,6 +2847,7 @@ function renderHubDetail(pane, allRows) {
   if (!ui.hubRemove.classList.contains("armed")) {
     setText(ui.hubRemove, hub ? "Remove hub" : "Remove port");
   }
+  ui.hubRename.hidden = !hub;
   setText(ui.hubPill, health.word);
   setClass(ui.hubPill, `pill ${health.cls}`);
 
@@ -3821,6 +3868,7 @@ ui.hubsAll.addEventListener("click", () => pickHubsView("all"));
 ui.hubsConsole.addEventListener("click", () => pickHubsView(state?.hub || "all", "console"));
 ui.hubsAdd.addEventListener("click", addHub);
 ui.hubPort.addEventListener("click", changePort);
+ui.hubRename.addEventListener("click", renameHub);
 ui.hubRemove.addEventListener("click", () => {
   const pane = (state?.panes || []).find((item) => item.key === hubsView);
   if (!pane) return;

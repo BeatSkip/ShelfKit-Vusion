@@ -12,9 +12,9 @@
 | **Power** | USB, through the adapter |
 | **Firmware** | `ShelfKit-Firmware/probes/galileo` (build-all `galileo`) |
 | **Release file** | `shelfkit-galileo-latest.hex` (application only) |
-| **Flash with** | `python ShelfKit-Firmware/tooling/axsem-flasher.py Release/shelfkit-galileo-latest.hex -p COM4`, or the server's Flash button / MCP `shelfkit_flash_serial` |
+| **Flash with** | `python ShelfKit-Firmware/tooling/axsem-flasher.py Release/shelfkit-galileo-latest.hex -p COM3`, or the server's Flash button / MCP `shelfkit_flash_serial` |
 | **Talks to** | Europa |
-| **Status** | **In service** on COM4: 1.1.0-66, 460800 baud negotiated by the server (DMA0 UART RX) |
+| **Status** | **In service** on COM3: 1.1.1-70 (2026-12-17), 460800 baud negotiated by the server (DMA0 UART RX) |
 | **Units** | Galileo (one) |
 | **Skill / deep docs** | `axsem-expert` skill; [`probes/galileo/README.md`](../../ShelfKit-Firmware/probes/galileo/README.md) (host protocol, banner flags, memory) |
 
